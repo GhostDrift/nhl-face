@@ -52,6 +52,16 @@ _Avoid_: Paused game, interrupted game
 A game the NHL has called off for good.
 _Avoid_: Postponed game, removed game
 
+### Face
+
+**Shown game**:
+The current game being shown on the watch face: live, suspended, final, upcoming, or none.
+_Avoid_: Current game, visible game
+
+**Buzz**:
+When the watch vibrates. A goal, a period starting or ending, or the final horn in the shown game can trigger one.
+_Avoid_: Vibe, alert
+
 ### Timeline
 
 **Pin**:

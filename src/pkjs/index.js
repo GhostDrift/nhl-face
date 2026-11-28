@@ -11,8 +11,7 @@ var isCalledOff = require('./schedule').isCalledOff;
 var gameEvents = require('./game-events');
 var faceMessage = require('./face-message').faceMessage;
 var gameMessage = require('./face-message').gameMessage;
-var onlyGame = require('./schedule').onlyGame;
-var withScoreboard = require('./schedule').withScoreboard;
+var shownGame = require('./schedule').shownGame;
 var keys = require('message_keys');
 
 // Runs in the settings page: shows only the picked teams' Classic colors options.
@@ -134,15 +133,15 @@ function getScoreboardGame(game, callback) {
   });
 }
 
-// Runs the game-events check for team's game, from games, and adds whatever the watch
-// should buzz for or show to msg; a goal banner not ready yet is sent later. liveScore
-// is the game's scoreboard entry, if fetched. Returns true if anything happened.
-function checkGame(team, games, liveScore, msg) {
-  var events = gameEvents.check(loadLastSeen(), team, games, liveScore, getSettings(), Date.now());
+// Runs the game-events check for team's shown game, from shownGame, and adds whatever
+// the watch should buzz for or show to msg; a goal banner not ready yet is sent later.
+// Returns true if anything happened.
+function checkGame(team, shown, msg) {
+  var events = gameEvents.check(loadLastSeen(), team, shown, getSettings(), Date.now());
   saveLastSeen(events.lastSeen);
   addEvents(msg, events);
   if (events.bannerWaiting !== null) {
-    sendGoalBanner(team, games.live || games.recentFinal, events.bannerWaiting, GOAL_BANNER_TRIES);
+    sendGoalBanner(team, shown.game, events.bannerWaiting, GOAL_BANNER_TRIES);
   }
   return events.changed;
 }
@@ -185,13 +184,12 @@ function startLivePoll(team, game) {
       if (livePoll !== poll) return;
       // A suspended game is over for now, though not finished, so it ends the polling
       // without any events.
-      var off = found && isCalledOff(found);
-      var over = found && (isOver(found) || off);
-      if (found && !off && (isLive(found) || over)) {
-        var games = onlyGame(over ? 'recentFinal' : 'live', found);
+      var over = found && (isOver(found) || isCalledOff(found));
+      var shown = shownGame(null, found);
+      if (shown.kind === 'live' || shown.kind === 'final') {
         var msg = {};
-        if (checkGame(team, games, found, msg)) {
-          var gm = gameMessage(team, games, found, getSettings(), Date.now());
+        if (checkGame(team, shown, msg)) {
+          var gm = gameMessage(team, shown, getSettings(), Date.now());
           for (var k in gm) msg[k] = gm[k];
           sendToWatch(msg);
         }
@@ -249,8 +247,7 @@ function showTeam(choice, standings) {
     function finish(scoreboard) {
       input.scoreboard = scoreboard;
       var msg = faceMessage(input);
-      var shown = withScoreboard(input.games, scoreboard);
-      checkGame(team, shown, shown.live ? scoreboard : null, msg);
+      checkGame(team, shownGame(input.games, scoreboard), msg);
       sendToWatch(msg);
     }
     var game = choice.pollGame;

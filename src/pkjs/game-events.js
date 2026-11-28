@@ -10,8 +10,6 @@
 //     goes away.
 // The caller keeps lastSeen between checks.
 
-var nextOrDelayed = require('./schedule').nextOrDelayed;
-
 // Game stages, in order: before puck drop, then each period in play (odd) and the
 // intermission after it (even), then final.
 var STAGE_PREGAME = 0, STAGE_FINAL = 99;
@@ -103,27 +101,27 @@ function bannerRescore(seen, game, now) {
   return score;
 }
 
-// The tracked game's current stage, or null when it can't be told this check. A
-// suspended game has none, so it never counts as ending.
-function gameStage(games, scoreboard) {
-  if (games.live) {
-    if (!scoreboard || !scoreboard.periodDescriptor) return null;
-    var stage = scoreboard.periodDescriptor.number * 2 - 1;
-    if (scoreboard.clock && scoreboard.clock.inIntermission) stage += 1;
-    return { id: games.live.id, stage: stage };
+// The shown game's current stage, or null when it can't be told this check: a live
+// game needs its scoreboard for the period. A suspended game has none, so it never
+// counts as ending.
+function gameStage(shown) {
+  var board = shown.scoreboard;
+  if (shown.kind === 'live') {
+    if (!board || !board.periodDescriptor) return null;
+    var stage = board.periodDescriptor.number * 2 - 1;
+    if (board.clock && board.clock.inIntermission) stage += 1;
+    return { id: shown.game.id, stage: stage };
   }
-  if (games.suspended) return null;
-  if (games.recentFinal) return { id: games.recentFinal.id, stage: STAGE_FINAL };
-  var upcoming = nextOrDelayed(games);
-  if (upcoming) return { id: upcoming.id, stage: STAGE_PREGAME };
+  if (shown.kind === 'final') return { id: shown.game.id, stage: STAGE_FINAL };
+  if (shown.kind === 'upcoming') return { id: shown.game.id, stage: STAGE_PREGAME };
   return null;
 }
 
 // 'period' or 'final' when a period started or ended, or the game ended, since seen,
 // else null. Records the stage in seen. Only a final seen coming counts, so a game
 // first seen over doesn't buzz.
-function stageChange(seen, games, scoreboard) {
-  var cur = gameStage(games, scoreboard);
+function stageChange(seen, shown) {
+  var cur = gameStage(shown);
   if (!cur) return null;
   var last = seen.stage;
   seen.stage = cur;
@@ -132,8 +130,8 @@ function stageChange(seen, games, scoreboard) {
   return 'period';
 }
 
-// Checks team's game, from games (teamGames' pick), against lastSeen. scoreboard is
-// the game's scoreboard entry, with its goal list, if fetched. Returns:
+// Checks team's shown game, from schedule.shownGame, against lastSeen. Its scoreboard
+// entry, if fetched, has the goal list for the banner. Returns:
 //   goal: 'mine' or 'opp' for a goal to buzz for, by settings.goalVibe, else null.
 //   stage: 'period' or 'final' to buzz for, by settings.vibeOnPeriod and vibeOnFinal,
 //     else null.
@@ -145,11 +143,12 @@ function stageChange(seen, games, scoreboard) {
 //   changed: whether anything happened at all, buzz or not, so the watch needs the
 //     game again.
 //   lastSeen: to keep for the next check.
-function check(lastSeen, team, games, scoreboard, settings, now) {
+function check(lastSeen, team, shown, settings, now) {
   var seen = copy(lastSeen);
+  var scoreboard = shown.scoreboard;
   // Include the just-finished game so a game-ending goal still counts.
-  var game = games.live || games.recentFinal;
-  var goals = goalsScored(seen, team, scoreboard || game);
+  var game = shown.kind === 'live' || shown.kind === 'final' ? shown.game : null;
+  var goals = goalsScored(seen, team, game);
   var result = { goal: null, stage: null, banner: null, bannerWaiting: null, changed: false, lastSeen: seen };
   if (goals.mine && settings.goalVibe !== 'off') result.goal = 'mine';
   else if (goals.opp && settings.goalVibe === 'both') result.goal = 'opp';
@@ -161,10 +160,10 @@ function check(lastSeen, team, games, scoreboard, settings, now) {
       result.bannerWaiting = goals.score;
     }
   } else if (settings.goalBanner) {
-    rescore = bannerRescore(seen, scoreboard || game, now);
+    rescore = bannerRescore(seen, game, now);
     if (rescore) result.banner = { score: rescore };
   }
-  var stage = stageChange(seen, games, scoreboard);
+  var stage = stageChange(seen, shown);
   if ((stage === 'period' && settings.vibeOnPeriod) || (stage === 'final' && settings.vibeOnFinal)) {
     result.stage = stage;
   }
