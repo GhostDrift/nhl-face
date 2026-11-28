@@ -32,7 +32,7 @@ function clayCustom() {
 
 var clay = new Clay(clayConfig, clayCustom, { autoHandleEvents: false });
 
-var feed = nhlFeed.xhrFeed();
+var feed = nhlFeed.rememberingFeed(nhlFeed.xhrFeed(), localStorage);
 var gameWatch = require('./game-watch').createGameWatch({ feed: feed, localStorage: localStorage, send: sendToWatch });
 
 // Everything picked on the settings page.

@@ -284,3 +284,46 @@ test('two quick goals listed late: the watch shows each scorer in turn, holding 
   assert.strictEqual(phone.face.GoalScorer, 'M. Stone');
   assert.strictEqual(phone.face.GameLine2, 'VGK 2  @  SJS 0');
 });
+
+// Standings rows for teams, as { team: wins }.
+function standingsFor(wins) {
+  return { standings: Object.keys(wins).map(function(team, i) {
+    return { teamAbbrev: { default: team }, wins: wins[team], losses: 5, otLosses: 2, points: wins[team] * 2 + 2,
+             divisionName: 'Pacific', divisionSequence: i + 1, leagueSequence: i + 3 };
+  }) };
+}
+
+test('moving to another team while the standings fetch fails shows that team\'s last known stats', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-27T21:25:00-08:00', storage: { team: 'VGK', team2: 'LAK' } });
+  var vgk = nhlGame({ id: 1, start: '2026-11-27T19:00:00-08:00', away: 'VGK', home: 'SJS' });
+  var lak = nhlGame({ id: 2, start: '2026-11-27T19:30:00-08:00', away: 'EDM', home: 'LAK' });
+  play(vgk, 3);
+  play(lak, 3);
+  phone.nhl.games.push(vgk, lak);
+  phone.nhl.standings = standingsFor({ VGK: 14, LAK: 11 });
+  await phone.ready();
+  assert.strictEqual(phone.face.TeamAbbrev, 'VGK');
+  assert.strictEqual(phone.face.Record, '14-5-2');
+  phone.nhl.down.push('/standings/');
+  finish(vgk);
+  await phone.wait(5);
+  assert.strictEqual(phone.face.TeamAbbrev, 'LAK');
+  assert.strictEqual(phone.face.Record, '11-5-2', 'the Kings\' record, not the Golden Knights\'');
+  assert.strictEqual(phone.face.DivRank, '2nd');
+});
+
+test('in the playoffs, a failed bracket fetch keeps the series stats', async function(t) {
+  var phone = startPhone(t, { now: '2027-04-22T12:00:00-07:00', storage: { team: 'VGK' } });
+  phone.nhl.games.push(
+    nhlGame({ id: 1, start: '2027-04-10T19:00:00-07:00', away: 'VGK', home: 'SJS', gameState: 'OFF' }),
+    nhlGame({ id: 2, start: '2027-04-22T19:00:00-07:00', away: 'SJS', home: 'VGK', gameType: 3,
+              seriesStatus: { gameNumberOfSeries: 3 } }));
+  phone.nhl.bracket = { rounds: [{ series: [{ roundNumber: 1, neededToWin: 4,
+    topSeed: { abbrev: 'VGK', wins: 2 }, bottomSeed: { abbrev: 'SJS', wins: 0 } }] }] };
+  await phone.ready();
+  assert.strictEqual(phone.face.RecordLabel, 'ROUND 1');
+  phone.nhl.down.push('/playoff-series/');
+  await phone.wait(31);
+  assert.strictEqual(phone.face.RecordLabel, 'ROUND 1');
+  assert.strictEqual(phone.face.Record, 'LEAD 2-0');
+});
