@@ -8,16 +8,18 @@
 // watch. It returns:
 //   check(team, shown): the events for team's shown game (schedule.shownGame) since
 //     the last check, as { fields, changed }: fields, the message keys to add to the
-//     watch's update, and changed, whether anything happened. A goal banner the
-//     scoreboard doesn't list yet is sent on its own once it does.
+//     watch's update, over its game fields, and changed, whether anything happened.
+//     With the goal banner on, the team's goals are shown one at a time, once each
+//     scorer is listed (game-events.js): a goal still waiting is sent on its own when
+//     it can be shown, even after the game, unless the face moves to another game.
 //   watch(team, game, ended): polls the scoreboard for team's game, live or about to
 //     start, sending the watch the game whenever something happens. Once the game is
 //     over, or suspended, calls ended(game) once and stops. Watching the game already
 //     watched carries on; another game replaces it.
 //   stop(): stops polling.
 //
-// Messages sent while polling have just the game's fields and events, not the refresh
-// interval, which the next full update sets.
+// Messages sent while polling, or for a goal shown later, have just the game's fields
+// and events, not the refresh interval, which the next full update sets.
 //
 // Kept in localStorage:
 //   lastSeen: what game-events saw at the last check, for every check and team.
@@ -38,12 +40,9 @@ var LIVE_POLL_MS = 20 * 1000;
 // During intermission, check this often until its last few minutes.
 var INTERMISSION_POLL_MS = 2 * 60 * 1000;
 var INTERMISSION_END_SECS = 150;
-// How many times to check for a goal that's in the score but not the goal list yet,
-// LIVE_POLL_MS apart.
-var GOAL_BANNER_TRIES = 9;
-
-// Adds what game-events found, from check or bannerFor, to msg for the watch.
+// Adds what game-events found to msg for the watch.
 function addEvents(msg, events) {
+  if (events.line) msg[keys.GameLine2] = events.line;
   if (events.goal) msg[keys.GoalScored] = events.goal === 'mine' ? wire.GOAL_MINE : wire.GOAL_OPP;
   var banner = events.banner;
   if (banner && banner.scorer !== undefined) {
@@ -69,6 +68,8 @@ function pollDelay(found) {
 function createGameWatch(deps) {
   var feed = deps.feed, localStorage = deps.localStorage, send = deps.send;
   var poll = null;
+  // The game the face shows, by id, and the timer for its goal waiting to be shown.
+  var current = null, waiting = null;
 
   function loadLastSeen() {
     try { return JSON.parse(localStorage.getItem('lastSeen')); } catch (e) { return null; }
@@ -86,32 +87,37 @@ function createGameWatch(deps) {
     });
   }
 
-  // Sends the banner for team's goal that brought its score to score once the
-  // scoreboard lists it, checking again a few times, unless the team scores again first.
-  function sendBannerLater(team, game, score, tries) {
-    setTimeout(function() {
+  // Sends team's game, from shown, with what check found, if anything happened.
+  function sendIfChanged(team, shown) {
+    var result = check(team, shown);
+    if (!result.changed) return;
+    var msg = gameFields(team, shown, settings.read(localStorage));
+    for (var k in result.fields) msg[k] = result.fields[k];
+    send(msg);
+  }
+
+  // Checks again at time at for game's goal waiting to be shown, unless the face has
+  // moved on to another game by then.
+  function checkLater(team, game, at) {
+    if (waiting) clearTimeout(waiting);
+    waiting = setTimeout(function() {
+      waiting = null;
       scoreboardGame(game, function(found) {
-        var now = Date.now();
-        var result = gameEvents.bannerFor(loadLastSeen(), team, game.id, found, score, settings.read(localStorage), now);
-        if (result.outdated) return;
-        if (result.banner) {
-          saveLastSeen(result.lastSeen);
-          var msg = {};
-          addEvents(msg, result);
-          send(msg);
-        } else if (tries > 1) {
-          sendBannerLater(team, game, score, tries - 1);
-        }
+        if (current !== game.id) return;
+        var shown = shownGame(null, found);
+        if (shown.kind === 'live' || shown.kind === 'final') sendIfChanged(team, shown);
+        else checkLater(team, game, Date.now() + LIVE_POLL_MS);
       });
-    }, LIVE_POLL_MS);
+    }, Math.max(at - Date.now(), 0));
   }
 
   function check(team, shown) {
+    if (shown.game) current = shown.game.id;
     var events = gameEvents.check(loadLastSeen(), team, shown, settings.read(localStorage), Date.now());
     saveLastSeen(events.lastSeen);
     var fields = {};
     addEvents(fields, events);
-    if (events.bannerWaiting !== null) sendBannerLater(team, shown.game, events.bannerWaiting, GOAL_BANNER_TRIES);
+    if (events.nextCheck !== null) checkLater(team, shown.game, events.nextCheck);
     return { fields: fields, changed: events.changed };
   }
 
@@ -123,6 +129,7 @@ function createGameWatch(deps) {
   function watch(team, game, ended) {
     if (poll && poll.team === team && poll.id === game.id) return;
     stop();
+    current = game.id;
     var mine = poll = { team: team, id: game.id, timer: null };
     function tick() {
       scoreboardGame(game, function(found) {
@@ -131,14 +138,7 @@ function createGameWatch(deps) {
         // polling without any events.
         var over = found && (isOver(found) || isCalledOff(found));
         var shown = shownGame(null, found);
-        if (shown.kind === 'live' || shown.kind === 'final') {
-          var result = check(team, shown);
-          if (result.changed) {
-            var msg = gameFields(team, shown, settings.read(localStorage));
-            for (var k in result.fields) msg[k] = result.fields[k];
-            send(msg);
-          }
-        }
+        if (shown.kind === 'live' || shown.kind === 'final') sendIfChanged(team, shown);
         if (over) {
           stop();
           ended(found);

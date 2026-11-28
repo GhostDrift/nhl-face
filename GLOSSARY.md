@@ -58,6 +58,10 @@ _Avoid_: Postponed game, removed game
 The current game being shown on the watch face: live, suspended, final, upcoming, or none.
 _Avoid_: Current game, visible game
 
+**Goal banner**:
+Who scored the shown team's goal, with the assists and time, over the face for a while. With it on, each of the team's goals waits to be shown until its scorer is listed and the banner before it has gone away; then its buzz, banner and new score show together. A goal never listed is shown without a banner after 3 minutes.
+_Avoid_: Goal popup, goal alert
+
 **Buzz**:
 When the watch vibrates. A goal, a period starting or ending, or the final horn in the shown game can trigger one.
 _Avoid_: Vibe, alert

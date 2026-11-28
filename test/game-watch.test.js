@@ -70,41 +70,174 @@ test('a goal sends the game with its buzz and banner, without the refresh', asyn
   assert.strictEqual(w.sent[0].RefreshMins, undefined);
 });
 
-test('a goal the scoreboard lists late gets its banner once it\'s listed', async function(t) {
+// Lists team's goal that brought its score to n, by scorer, as the scoreboard does
+// once it catches up.
+function list(g, team, scorer, n) {
+  var away = g.awayTeam.abbrev === team;
+  g.goals.push({ teamAbbrev: { default: team }, name: { default: scorer }, assists: [],
+                 periodDescriptor: g.periodDescriptor, timeInPeriod: '08:00', strength: 'ev',
+                 awayScore: away ? n : g.awayTeam.score, homeScore: away ? g.homeTeam.score : n });
+  g.goals.sort(function(x, y) { return (x.awayScore + x.homeScore) - (y.awayScore + y.homeScore); });
+}
+
+function goalBuzzes(w) {
+  return w.sent.filter(function(m) { return m.GoalScored; });
+}
+
+test('a goal the scoreboard lists late shows nothing until its scorer can be shown', async function(t) {
   var w = setup(t), g = liveGame();
   w.nhl.games.push(g);
   w.start('BOS', g);
   await wait(t, 20 * SEC);
   score(g, 'BOS', 'D. Pastrnak', false);
+  await wait(t, 60 * SEC);
+  assert.deepStrictEqual(w.sent, [], 'no buzz and no new score before the scorer is listed');
+  list(g, 'BOS', 'D. Pastrnak', 1);
   await wait(t, 20 * SEC);
+  assert.strictEqual(w.sent.length, 1);
   assert.strictEqual(w.sent[0].GoalScored, 1);
-  assert.strictEqual(w.sent[0].GoalScorer, undefined);
-  g.goals.push({ teamAbbrev: { default: 'BOS' }, name: { default: 'D. Pastrnak' }, assists: [],
-                 periodDescriptor: g.periodDescriptor, timeInPeriod: '08:00', strength: 'ev', awayScore: 1, homeScore: 0 });
-  await wait(t, 20 * SEC);
-  var banner = w.sent.filter(function(m) { return m.GoalScorer; });
-  assert.strictEqual(banner.length, 1);
-  assert.strictEqual(banner[0].GoalScore, 'BOS 1  @  TOR 0');
+  assert.strictEqual(w.sent[0].GoalScorer, 'D. Pastrnak');
+  assert.strictEqual(w.sent[0].GameLine2, 'BOS 1  @  TOR 0');
+  assert.strictEqual(w.sent[0].GoalScore, 'BOS 1  @  TOR 0');
 });
 
-test('a late banner is dropped once the team is seen scoring again', async function(t) {
+test('two goals before the first is listed: each buzzes with its own banner, in order', async function(t) {
   var w = setup(t), g = liveGame();
   w.nhl.games.push(g);
   w.start('BOS', g);
   await wait(t, 20 * SEC);
   score(g, 'BOS', 'D. Pastrnak', false);
+  await wait(t, 20 * SEC);
+  score(g, 'BOS', 'B. Marchand', false);
+  list(g, 'BOS', 'D. Pastrnak', 1);
+  list(g, 'BOS', 'B. Marchand', 2);
+  await wait(t, 20 * SEC);
+  assert.strictEqual(goalBuzzes(w).length, 1);
+  assert.strictEqual(w.sent[w.sent.length - 1].GoalScorer, 'D. Pastrnak');
+  assert.strictEqual(w.sent[w.sent.length - 1].GameLine2, 'BOS 1  @  TOR 0', 'the second goal is held back');
   await wait(t, 25 * SEC);
+  assert.strictEqual(goalBuzzes(w).length, 1, 'not while the first banner is up');
+  await wait(t, 10 * SEC);
+  var buzzes = goalBuzzes(w);
+  assert.strictEqual(buzzes.length, 2, 'once the first banner goes away');
+  assert.strictEqual(buzzes[1].GoalScorer, 'B. Marchand');
+  assert.strictEqual(buzzes[1].GameLine2, 'BOS 2  @  TOR 0');
+  await wait(t, 2 * 60 * SEC);
+  assert.strictEqual(goalBuzzes(w).length, 2, 'no goal buzzes twice');
+});
+
+test('a goal while a banner is up waits for it to go away', async function(t) {
+  var w = setup(t), g = liveGame();
+  w.nhl.games.push(g);
+  w.start('BOS', g);
+  await wait(t, 20 * SEC);
+  score(g, 'BOS', 'D. Pastrnak');
+  await wait(t, 20 * SEC);
+  assert.strictEqual(goalBuzzes(w).length, 1);
+  var shownAt = Date.now();
   score(g, 'BOS', 'B. Marchand');
   await wait(t, 20 * SEC);
-  // The first goal turns up in the list only after the second was seen.
-  g.goals.unshift({ teamAbbrev: { default: 'BOS' }, name: { default: 'D. Pastrnak' }, assists: [],
-                    periodDescriptor: g.periodDescriptor, timeInPeriod: '04:00', strength: 'ev', awayScore: 1, homeScore: 0 });
-  var reads = w.reads.length;
+  assert.strictEqual(goalBuzzes(w).length, 1);
+  await wait(t, 20 * SEC);
+  var buzzes = goalBuzzes(w);
+  assert.strictEqual(buzzes.length, 2);
+  assert.strictEqual(buzzes[1].GoalScorer, 'B. Marchand');
+  assert.ok(Date.now() - shownAt >= 30 * SEC);
+});
+
+test('a goal never listed is shown, without a banner, after about 3 minutes', async function(t) {
+  var w = setup(t), g = liveGame();
+  w.nhl.games.push(g);
+  w.start('BOS', g);
+  await wait(t, 20 * SEC);
+  score(g, 'BOS', 'D. Pastrnak', false);
+  await wait(t, 2 * 60 * SEC);
+  assert.deepStrictEqual(w.sent, []);
+  score(g, 'BOS', 'B. Marchand');
+  await wait(t, 90 * SEC);
+  var buzzes = goalBuzzes(w);
+  assert.strictEqual(buzzes.length, 2);
+  assert.strictEqual(buzzes[0].GoalScorer, undefined);
+  assert.strictEqual(buzzes[0].GameLine2, 'BOS 1  @  TOR 0');
+  assert.strictEqual(buzzes[1].GoalScorer, 'B. Marchand');
+  assert.strictEqual(buzzes[1].GameLine2, 'BOS 2  @  TOR 0');
+});
+
+test('the other team\'s goal shows and buzzes at once, even with my goals held back', async function(t) {
+  var w = setup(t), g = liveGame();
+  w.nhl.games.push(g);
+  w.start('BOS', g);
+  await wait(t, 20 * SEC);
+  score(g, 'BOS', 'D. Pastrnak');
+  await wait(t, 20 * SEC);
+  score(g, 'BOS', 'B. Marchand');
+  await wait(t, 5 * SEC);
+  score(g, 'TOR', 'A. Matthews');
+  await wait(t, 15 * SEC);
+  var last = w.sent[w.sent.length - 1];
+  assert.strictEqual(last.GoalScored, 2);
+  assert.strictEqual(last.GameLine2, 'BOS 1  @  TOR 1');
+  assert.strictEqual(last.GoalScore, 'BOS 1  @  TOR 1', 'the banner up keeps in step');
+  await wait(t, 20 * SEC);
+  var mine = goalBuzzes(w).filter(function(m) { return m.GoalScored === 1; });
+  assert.strictEqual(mine[1].GoalScorer, 'B. Marchand');
+  assert.strictEqual(mine[1].GoalScore, 'BOS 2  @  TOR 1');
+});
+
+test('without the banner, a goal buzzes and shows at once', async function(t) {
+  var w = setup(t, { goalVibe: 'mine' }), g = liveGame();
+  w.nhl.games.push(g);
+  w.start('BOS', g);
+  await wait(t, 20 * SEC);
+  score(g, 'BOS', 'D. Pastrnak', false);
+  await wait(t, 20 * SEC);
+  assert.strictEqual(w.sent.length, 1);
+  assert.strictEqual(w.sent[0].GoalScored, 1);
+  assert.strictEqual(w.sent[0].GameLine2, 'BOS 1  @  TOR 0');
+});
+
+test('held goals are still shown after the final horn', async function(t) {
+  var w = setup(t), g = liveGame({ periodDescriptor: { number: 3, periodType: 'REG' } });
+  w.nhl.games.push(g);
+  w.start('BOS', g);
+  await wait(t, 20 * SEC);
+  score(g, 'BOS', 'D. Pastrnak', false);
+  g.gameState = 'OFF';
+  await wait(t, 20 * SEC);
+  assert.deepStrictEqual(w.ended, [1]);
+  assert.strictEqual(w.sent[w.sent.length - 1].GameLine2, 'BOS 0  @  TOR 0', 'the final waits on the goal too');
+  list(g, 'BOS', 'D. Pastrnak', 1);
+  await wait(t, 20 * SEC);
+  var buzzes = goalBuzzes(w);
+  assert.strictEqual(buzzes.length, 1);
+  assert.strictEqual(buzzes[0].GoalScorer, 'D. Pastrnak');
+  assert.strictEqual(buzzes[0].GameLine1, 'FINAL');
+  assert.strictEqual(buzzes[0].GameLine2, 'BOS 1  @  TOR 0');
+});
+
+test('a full update shows the score held back too', function(t) {
+  var w = setup(t), g = liveGame();
+  var shown = { kind: 'live', game: g, scoreboard: g };
+  w.watch.check('BOS', shown);
+  score(g, 'BOS', 'D. Pastrnak', false);
+  var result = w.watch.check('BOS', shown);
+  assert.strictEqual(result.fields[keys.GoalScored], undefined);
+  assert.strictEqual(result.fields[keys.GameLine2], 'BOS 0  @  TOR 0');
+});
+
+test('moving to another game drops the goals held back for the last one', async function(t) {
+  var w = setup(t), bos = liveGame(), lak = liveGame({ id: 2, awayTeam: { abbrev: 'LAK', score: 0, sog: 0 },
+                                                       homeTeam: { abbrev: 'EDM', score: 0, sog: 0 } });
+  w.nhl.games.push(bos, lak);
+  w.start('BOS', bos);
+  await wait(t, 20 * SEC);
+  score(bos, 'BOS', 'D. Pastrnak', false);
+  await wait(t, 20 * SEC);
+  w.start('LAK', lak);
+  await wait(t, 20 * SEC);
+  list(bos, 'BOS', 'D. Pastrnak', 1);
   await wait(t, 60 * SEC);
-  var scorers = w.sent.filter(function(m) { return m.GoalScorer; }).map(function(m) { return m.GoalScorer; });
-  assert.deepStrictEqual(scorers, ['B. Marchand']);
-  // One retry finds it outdated and stops; the rest are the regular checks.
-  assert.strictEqual(w.reads.length - reads, 4);
+  assert.deepStrictEqual(w.sent, []);
 });
 
 test('the scoreboard is checked every 20 seconds, and less through an intermission', async function(t) {

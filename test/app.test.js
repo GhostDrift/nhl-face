@@ -256,3 +256,31 @@ test('a failed standings fetch still shows the game, leaving the stats as they w
   assert.strictEqual(phone.face.GameOpp, 'SJS');
   assert.strictEqual(phone.face.Record, '', 'still a new watch\'s empty record');
 });
+
+test('two quick goals listed late: the watch shows each scorer in turn, holding the score until then', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-27T19:20:00-08:00',
+                              storage: { team: 'VGK', goalVibe: 'mine', goalAlert: 'banner' } });
+  var vgk = nhlGame({ id: 1, start: '2026-11-27T19:00:00-08:00', away: 'VGK', home: 'SJS' });
+  play(vgk, 1);
+  phone.nhl.games.push(vgk);
+  await phone.ready();
+  vgk.awayTeam.score = 2;
+  await phone.wait(1);
+  assert.strictEqual(phone.face.GameLine2, 'VGK 0  @  SJS 0', 'no sign of the goals yet');
+  assert.strictEqual(phone.buzzes().length, 0);
+  ['J. Eichel', 'M. Stone'].forEach(function(scorer, i) {
+    vgk.goals.push({ teamAbbrev: { default: 'VGK' }, name: { default: scorer }, assists: [],
+                     periodDescriptor: vgk.periodDescriptor, timeInPeriod: '08:00', strength: 'ev',
+                     awayScore: i + 1, homeScore: 0 });
+  });
+  await phone.wait(25 / 60);
+  assert.strictEqual(phone.buzzes().length, 1);
+  assert.strictEqual(phone.face.GoalScorer, 'J. Eichel');
+  assert.strictEqual(phone.face.GameLine2, 'VGK 1  @  SJS 0');
+  await phone.wait(40 / 60);
+  var buzzes = phone.buzzes();
+  assert.strictEqual(buzzes.length, 2);
+  assert.strictEqual(buzzes[1].effects.buzz, 'goal');
+  assert.strictEqual(phone.face.GoalScorer, 'M. Stone');
+  assert.strictEqual(phone.face.GameLine2, 'VGK 2  @  SJS 0');
+});

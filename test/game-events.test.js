@@ -66,7 +66,8 @@ test('a goal for my team buzzes, and its banner shows once listed', function() {
   assert.strictEqual(r.goal, 'mine');
   assert.deepStrictEqual(r.banner, { scorer: 'D. Pastrnak', assists: 'B. Marchand', time: '2nd 05:12',
                                      score: 'BOS 1  @  TOR 0', secs: 30 });
-  assert.strictEqual(r.bannerWaiting, null);
+  assert.strictEqual(r.line, 'BOS 1  @  TOR 0');
+  assert.strictEqual(r.nextCheck, null);
   assert.strictEqual(r.changed, true);
 });
 
@@ -76,23 +77,59 @@ test('goal tags: power play, short handed, empty net', function() {
   assert.strictEqual(r.banner.assists, 'Unassisted');
 });
 
-test('a goal not listed yet waits, and bannerFor sends it once it is', function() {
-  var r = run([board(2, 0, 0), board(2, 1, 0)])[1];
-  assert.strictEqual(r.banner, null);
-  assert.strictEqual(r.bannerWaiting, 1);
-  var later = events.bannerFor(r.lastSeen, 'BOS', 7, board(2, 1, 0), 1, SETTINGS, NOW);
-  assert.strictEqual(later.banner, null);
-  assert.strictEqual(later.outdated, false);
-  later = events.bannerFor(r.lastSeen, 'BOS', 7, board(2, 1, 0, { goals: [goal(1, 0)] }), 1, SETTINGS, NOW);
-  assert.strictEqual(later.banner.scorer, 'D. Pastrnak');
-  assert.deepStrictEqual(later.lastSeen.banner, { id: 7, score: 'BOS 1  @  TOR 0', until: NOW + 30000 });
+// Checks each scoreboard snapshot as BOS at its time, from [snapshot, ms after NOW].
+function runAt(steps, s) {
+  var seen = null;
+  return steps.map(function(step) {
+    var r = events.check(seen, 'BOS', live(step[0]), s || SETTINGS, NOW + step[1]);
+    seen = r.lastSeen;
+    return r;
+  });
+}
+
+test('a goal not listed yet is held back, buzz and score, until its scorer is', function() {
+  var rs = runAt([[board(2, 0, 0), 0], [board(2, 1, 0), 20000], [board(2, 1, 0, { goals: [goal(1, 0)] }), 40000]]);
+  assert.strictEqual(rs[1].goal, null);
+  assert.strictEqual(rs[1].banner, null);
+  assert.strictEqual(rs[1].changed, false);
+  assert.strictEqual(rs[1].line, 'BOS 0  @  TOR 0');
+  assert.strictEqual(rs[1].nextCheck, NOW + 40000);
+  assert.strictEqual(rs[2].goal, 'mine');
+  assert.strictEqual(rs[2].banner.scorer, 'D. Pastrnak');
+  assert.strictEqual(rs[2].line, 'BOS 1  @  TOR 0');
 });
 
-test('a waiting banner is outdated once my team scores again', function() {
-  var rs = run([board(2, 0, 0), board(2, 1, 0), board(2, 2, 0)]);
-  var later = events.bannerFor(rs[2].lastSeen, 'BOS', 7, board(2, 2, 0, { goals: [goal(1, 0)] }), 1, SETTINGS, NOW);
-  assert.strictEqual(later.outdated, true);
-  assert.strictEqual(later.banner, null);
+test('goals waiting are shown in order, each once the banner before goes away', function() {
+  var both = board(2, 2, 0, { goals: [goal(1, 0), goal(2, 0, { name: { default: 'B. Marchand' } })] });
+  var rs = runAt([[board(2, 0, 0), 0], [board(2, 2, 0), 20000], [both, 40000], [both, 60000], [both, 70000]]);
+  assert.strictEqual(rs[2].banner.scorer, 'D. Pastrnak');
+  assert.strictEqual(rs[2].line, 'BOS 1  @  TOR 0');
+  assert.strictEqual(rs[2].nextCheck, NOW + 70000, 'when the banner goes away');
+  assert.strictEqual(rs[3].goal, null, 'the banner is still up');
+  assert.strictEqual(rs[4].goal, 'mine');
+  assert.strictEqual(rs[4].banner.scorer, 'B. Marchand');
+  assert.strictEqual(rs[4].line, 'BOS 2  @  TOR 0');
+  assert.strictEqual(rs[4].nextCheck, null);
+});
+
+test('a goal never listed is shown without its banner after 3 minutes', function() {
+  var rs = runAt([[board(2, 0, 0), 0], [board(2, 1, 0), 20000], [board(2, 1, 0), 199000], [board(2, 1, 0), 200000]]);
+  assert.strictEqual(rs[2].goal, null);
+  assert.strictEqual(rs[3].goal, 'mine');
+  assert.strictEqual(rs[3].banner, null);
+  assert.strictEqual(rs[3].line, 'BOS 1  @  TOR 0');
+});
+
+test('a goal taken back is no longer waiting', function() {
+  var rs = runAt([[board(2, 0, 0), 0], [board(2, 1, 0), 20000], [board(2, 0, 0), 40000]]);
+  assert.strictEqual(rs[2].nextCheck, null);
+  assert.strictEqual(rs[2].line, 'BOS 0  @  TOR 0');
+});
+
+test('joining a game partway shows its score as it is', function() {
+  var r = runAt([[board(2, 3, 1), 0]])[0];
+  assert.strictEqual(r.line, 'BOS 3  @  TOR 1');
+  assert.strictEqual(r.nextCheck, null);
 });
 
 test('the banner score updates when the other team scores while it shows', function() {
