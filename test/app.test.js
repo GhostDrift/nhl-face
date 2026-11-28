@@ -205,3 +205,29 @@ test('picking a new team on the settings page shows it', async function(t) {
   assert.strictEqual(phone.face.TeamAbbrev, 'LAK');
   assert.strictEqual(phone.face.TeamName, 'KINGS');
 });
+
+test('with the Pebble app\'s own timeline, pins go straight to it, not to Rebble', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-27T18:00:00-08:00', storage: { team: 'VGK' }, localPins: true });
+  var vgk = nhlGame({ id: 1, start: '2026-11-27T19:00:00-08:00', away: 'VGK', home: 'SJS' });
+  phone.nhl.games.push(vgk);
+  await phone.ready();
+  assert.deepStrictEqual(Object.keys(phone.pins), ['nhl-game-1']);
+  assert.strictEqual(phone.pins['nhl-game-1'].layout.title, 'VGK @ SJS');
+
+  play(vgk, 3);
+  await phone.wait(60);
+  goal(vgk, 'VGK', 'J. Eichel');
+  finish(vgk);
+  await phone.wait(5);
+  assert.deepStrictEqual(Object.keys(phone.pins), ['nhl-final-1'], 'the final pin replaces the upcoming pin');
+  assert.strictEqual(phone.pins['nhl-final-1'].layout.scoreAway, '1');
+  assert.deepStrictEqual(phone.requests.filter(function(r) { return /timeline-api/.test(r); }), []);
+});
+
+test('without its own timeline, pins go to Rebble\'s', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-27T18:00:00-08:00', storage: { team: 'VGK' }, timelineToken: 'token' });
+  phone.nhl.games.push(nhlGame({ id: 1, start: '2026-11-27T19:00:00-08:00', away: 'VGK', home: 'SJS' }));
+  await phone.ready();
+  assert.deepStrictEqual(phone.requests.filter(function(r) { return /timeline-api/.test(r); }),
+                         ['PUT https://timeline-api.rebble.io/v1/user/pins/nhl-game-1']);
+});

@@ -1,6 +1,8 @@
 var test = require('node:test');
 var assert = require('node:assert');
-var createPins = require('../src/pkjs/timeline').createPins;
+var timelineModule = require('../src/pkjs/timeline');
+var createPins = timelineModule.createPins;
+var localTimeline = timelineModule.localTimeline, phoneTimeline = timelineModule.phoneTimeline;
 var f = require('./fixtures');
 var NOW = f.NOW, H = f.H;
 
@@ -192,4 +194,64 @@ test('pins saved by the version before keep working', function() {
   p.localStorage.setItem('pinnedUpcoming', JSON.stringify({ 3: next.startTimeUTC }));
   assert.deepStrictEqual(p.sync({ BOS: f.schedule(next) }), ['put nhl-game-3'], 'sent once to record it whole');
   assert.deepStrictEqual(p.sync({ BOS: f.schedule(next) }), []);
+});
+
+// A stand-in for the new Pebble app's own timeline calls, keeping pins by id. throws
+// makes the next calls throw.
+function fakePebble() {
+  var p = { pins: {}, throws: 0 };
+  function check() {
+    if (p.throws) { p.throws--; throw new Error('timeline busy'); }
+  }
+  p.insertTimelinePin = function(pin) { check(); p.pins[pin.id] = pin; };
+  p.deleteTimelinePin = function(id) { check(); delete p.pins[id]; };
+  return p;
+}
+
+test('the phone\'s own timeline puts and removes pins directly', function() {
+  var pebble = fakePebble(), errors = [];
+  var timeline = localTimeline(pebble);
+  timeline.put({ id: 'nhl-game-1', time: new Date(NOW).toISOString() }, function(err) { errors.push(err); });
+  assert.deepStrictEqual(Object.keys(pebble.pins), ['nhl-game-1']);
+  timeline.remove('nhl-game-1', function(err) { errors.push(err); });
+  assert.deepStrictEqual(pebble.pins, {});
+  assert.deepStrictEqual(errors, [null, null]);
+});
+
+test('a call to the phone\'s own timeline that throws is a failure', function() {
+  var pebble = fakePebble(), errors = [];
+  pebble.throws = 1;
+  localTimeline(pebble).put({ id: 'nhl-game-1' }, function(err) { errors.push(err); });
+  assert.strictEqual(errors.length, 1);
+  assert.match(errors[0].message, /nhl-game-1.*timeline busy/);
+});
+
+test('with the phone\'s own timeline, the final pin replaces the upcoming one, retrying a failure', function() {
+  var pebble = fakePebble(), ls = f.fakeLocalStorage();
+  var pins = createPins({ timeline: localTimeline(pebble), localStorage: ls });
+  var g = game(1, 2);
+  pins.sync({ BOS: f.schedule(g) }, {}, true, NOW);
+  assert.deepStrictEqual(Object.keys(pebble.pins), ['nhl-game-1']);
+  g.gameState = 'OFF';
+  pebble.throws = 1;
+  pins.sync({ BOS: f.schedule(g) }, {}, true, NOW + 4 * H);
+  assert.deepStrictEqual(Object.keys(pebble.pins), ['nhl-game-1'], 'final failed: upcoming stays');
+  pins.sync({ BOS: f.schedule(g) }, {}, true, NOW + 4 * H);
+  assert.deepStrictEqual(Object.keys(pebble.pins), ['nhl-final-1']);
+});
+
+test('the phone\'s timeline is its own when the Pebble app has one, else Rebble\'s', function() {
+  var pebble = fakePebble();
+  var errors = [];
+  phoneTimeline(pebble).put({ id: 'nhl-game-1' }, function(err) { errors.push(err); });
+  assert.deepStrictEqual(Object.keys(pebble.pins), ['nhl-game-1']);
+  // Rebble's needs a timeline token, which this phone can't give.
+  global.Pebble = {};
+  try {
+    phoneTimeline({}).put({ id: 'nhl-game-2' }, function(err) { errors.push(err); });
+  } finally {
+    delete global.Pebble;
+  }
+  assert.strictEqual(errors[0], null);
+  assert.match(errors[1].message, /No timeline on this phone/);
 });

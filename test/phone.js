@@ -81,6 +81,10 @@ function feedFor(nhl, url) {
 //   face: everything the watch has been sent, by message key name.
 //   received: each message the watch got, by name.
 //   storage: the phone's localStorage.
+//   requests: each web request the app made, as 'METHOD url'.
+//   pins: with opts.localPins, the phone's own timeline: pins by id, as the new Pebble
+//     app keeps them. Without it, the phone has only Rebble's timeline, signed in
+//     when opts.timelineToken is given.
 //   ready(), settings(values), wait(minutes): run the app and let it finish.
 function startPhone(t, opts) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse(opts.now) });
@@ -96,18 +100,26 @@ function startPhone(t, opts) {
   var nhl = { games: [], standings: { standings: [] }, down: [] };
   var listeners = {};
   var pending = 0;
-  var phone = { nhl: nhl, face: {}, received: [], storage: storage };
+  var phone = { nhl: nhl, face: {}, received: [], storage: storage, requests: [], pins: {} };
   var countdown = 30;
 
   function FakeXHR() {}
-  FakeXHR.prototype.open = function(method, url) { this.url = url; };
+  FakeXHR.prototype.open = function(method, url) { this.method = method; this.url = url; };
+  FakeXHR.prototype.setRequestHeader = function() {};
   FakeXHR.prototype.send = function() {
     var xhr = this;
+    phone.requests.push(xhr.method + ' ' + xhr.url);
     pending++;
     setImmediate(function() {
       pending--;
       var down = nhl.down.some(function(part) { return xhr.url.indexOf(part) >= 0; });
       if (down) { xhr.onerror(); return; }
+      if (xhr.url.indexOf('timeline-api.rebble.io') >= 0) {
+        xhr.status = 200;
+        xhr.responseText = '';
+        xhr.onload();
+        return;
+      }
       var body = feedFor(nhl, xhr.url);
       xhr.status = body ? 200 : 404;
       xhr.responseText = JSON.stringify(body);
@@ -130,6 +142,15 @@ function startPhone(t, opts) {
     getActiveWatchInfo: function() { return { platform: opts.platform || 'basalt' }; },
     openURL: function() {}
   };
+  if (opts.localPins) {
+    global.Pebble.insertTimelinePin = function(pin) {
+      phone.pins[pin.id] = typeof pin === 'string' ? JSON.parse(pin) : pin;
+    };
+    global.Pebble.deleteTimelinePin = function(id) { delete phone.pins[id]; };
+  }
+  if (opts.timelineToken) {
+    global.Pebble.getTimelineToken = function(ok) { ok(opts.timelineToken); };
+  }
   t.after(function() {
     delete global.localStorage;
     delete global.XMLHttpRequest;

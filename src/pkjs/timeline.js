@@ -6,7 +6,8 @@
 // being followed, or when pins are turned off in settings.
 //
 // The pins module decides which pins should be on the timeline; a timeline adapter
-// puts them there: rebbleTimeline on the phone, or a stand-in in tests.
+// puts them there: phoneTimeline picks localTimeline or rebbleTimeline on the phone,
+// and tests use a stand-in.
 
 var schedule = require('./schedule');
 var teamGames = schedule.teamGames, isLive = schedule.isLive, isOver = schedule.isOver;
@@ -68,6 +69,35 @@ function rebbleTimeline() {
     put: function(pin, callback) { send(pin.id, pin, callback); },
     remove: function(id, callback) { send(id, null, callback); }
   };
+}
+
+// The new Pebble app's own timeline, from pebble, the PebbleKit JS Pebble object: pins
+// go straight from the phone to the watch, with no account or token. Same put and
+// remove as rebbleTimeline. The app's calls give no result, so one that throws is the
+// only failure.
+function localTimeline(pebble) {
+  function call(fn, arg, id, callback) {
+    try {
+      fn.call(pebble, arg);
+    } catch (e) {
+      callback(new Error('Pin ' + id + ' failed: ' + e.message));
+      return;
+    }
+    callback(null);
+  }
+  return {
+    put: function(pin, callback) { call(pebble.insertTimelinePin, pin, pin.id, callback); },
+    remove: function(id, callback) { call(pebble.deleteTimelinePin, id, id, callback); }
+  };
+}
+
+// The timeline for this phone: the Pebble app's own when it has one, as the new
+// Pebble app does. Its stand-in for Rebble's web API can be turned off, so it's not
+// relied on. Otherwise Rebble's.
+function phoneTimeline(pebble) {
+  var local = pebble && typeof pebble.insertTimelinePin === 'function' &&
+              typeof pebble.deleteTimelinePin === 'function';
+  return local ? localTimeline(pebble) : rebbleTimeline();
 }
 
 function upcomingId(id) {
@@ -137,7 +167,7 @@ function stillChanging(game) {
 }
 
 // The pins module: keeps the timeline's pins for the followed teams' games, putting
-// them on timeline, an adapter like rebbleTimeline's. What's been pinned is kept in
+// them on timeline, an adapter like phoneTimeline's. What's been pinned is kept in
 // localStorage, the phone's or a stand-in's:
 //   pinnedFinals: game ids with a final pin, the last PINNED_MAX.
 //   pinnedUpcoming: game id: { start, sent, off } for each upcoming pin, sent being
@@ -263,4 +293,5 @@ function createPins(deps) {
   return { sync: sync };
 }
 
-module.exports = { createPins: createPins, rebbleTimeline: rebbleTimeline };
+module.exports = { createPins: createPins, rebbleTimeline: rebbleTimeline, localTimeline: localTimeline,
+                   phoneTimeline: phoneTimeline };
