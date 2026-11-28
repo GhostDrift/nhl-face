@@ -207,7 +207,8 @@ function gameMessage(team, games, liveScore, settings, now) {
 //   platform: the watch model, such as 'emery'.
 //   others: the other followed teams, { team, games }, so one of their games starting
 //     soon gets the same quick refreshes.
-//   awayToday: whether the team plays an away game today.
+//   awayToday: whether the team plays an away game today. Without a schedule, the
+//     last answer for the team today, so a missed fetch doesn't flip the colors.
 //   now: the time.
 function faceMessage(input) {
   var team = input.team, games = input.games, settings = input.settings;
@@ -217,13 +218,14 @@ function faceMessage(input) {
   msg[keys.TeamAbbrev] = team;
   msg[keys.VibeOnDisconnect] = settings.vibeOnDisconnect ? 1 : 0;
   if (input.standings) copyInto(msg, buildStandingsFields(team, input.standings));
+  var away = settings.awayColors && input.awayToday;
   if (!games) {
-    colors.applyScheme(msg, scheme, false);
+    colors.applyScheme(msg, scheme, away);
     msg[keys.RefreshMins] = NO_SCHEDULE_MINS;
     return msg;
   }
   if (input.bracket) copyInto(msg, buildPlayoffFields(team, input.bracket, games, input.platform));
-  colors.applyScheme(msg, scheme, settings.awayColors && input.awayToday);
+  colors.applyScheme(msg, scheme, away);
 
   var shown = schedule.withScoreboard(games, input.scoreboard);
   var liveScore = shown.live ? input.scoreboard || null : null;

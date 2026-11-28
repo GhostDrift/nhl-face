@@ -47,6 +47,13 @@ test('without a schedule, the game is left as it is', function() {
   assert.strictEqual(msg[keys.RefreshMins], 10);
 });
 
+test('without a schedule, an away day keeps the away colors', function() {
+  var msg = message({ games: null, awayToday: true });
+  assert.strictEqual(msg[keys.ColorPrimary], 0xFFFFFF);
+  assert.strictEqual(msg[keys.ColorPrimary], message({ awayToday: true })[keys.ColorPrimary]);
+  assert.notStrictEqual(msg[keys.ColorPrimary], message({ games: null })[keys.ColorPrimary]);
+});
+
 test('the next game, its opponent and where', function() {
   var next = game(26, { awayTeam: { abbrev: 'BOS' }, homeTeam: { abbrev: 'TOR' } });
   var msg = message({ games: teamGames(f.schedule(next), NOW) });

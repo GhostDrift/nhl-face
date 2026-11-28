@@ -184,11 +184,36 @@ function holdFinal(game) {
   setTimeout(update, FINAL_HOLD_MS + 1000);
 }
 
+function loadHold() {
+  try { return JSON.parse(localStorage.getItem('finalHold')); } catch (e) { return null; }
+}
+
 // The id of the game whose final is being held, if any.
 function heldGame() {
-  var hold = null;
-  try { hold = JSON.parse(localStorage.getItem('finalHold')); } catch (e) {}
+  var hold = loadHold();
   return hold && Date.now() < hold.until ? hold.id : null;
+}
+
+// The id of the last game seen to end, held or not. Two games can share a puck drop,
+// so only this says which final went up last.
+function lastEndedGame() {
+  var hold = loadHold();
+  return hold ? hold.id : null;
+}
+
+// Whether team plays away today, from its schedule, remembered for the day so the
+// face keeps its colors when a schedule fetch fails. Without the schedule, the last
+// answer for the team today, else false.
+function awayTodayFor(team, schedule) {
+  var now = Date.now(), day = new Date(now).toDateString();
+  if (schedule) {
+    var away = awayToday(team, schedule, now);
+    localStorage.setItem('awayToday', JSON.stringify({ team: team, day: day, away: away }));
+    return away;
+  }
+  var saved = null;
+  try { saved = JSON.parse(localStorage.getItem('awayToday')); } catch (e) {}
+  return !!saved && saved.team === team && saved.day === day && saved.away;
 }
 
 // Polls the scoreboard for a live or about-to-start game and messages the watch only
@@ -254,7 +279,8 @@ function platform() {
 // starting soon gets the same quick updates as the team's own.
 function showTeam(team, schedule, standings, others) {
   var input = { team: team, games: null, scoreboard: null, standings: standings, bracket: null,
-                settings: getSettings(), platform: platform(), others: others, awayToday: false, now: Date.now() };
+                settings: getSettings(), platform: platform(), others: others,
+                awayToday: awayTodayFor(team, schedule), now: Date.now() };
   if (!schedule) {
     sendToWatch(faceMessage(input));
     return;
@@ -265,7 +291,6 @@ function showTeam(team, schedule, standings, others) {
     input.bracket = bracket;
     input.now = Date.now();
     input.games = teamGames(schedule, input.now);
-    input.awayToday = awayToday(team, schedule, input.now);
     function finish(scoreboard) {
       input.scoreboard = scoreboard;
       var msg = faceMessage(input);
@@ -315,7 +340,7 @@ function update() {
       return { team: team, games: teamGames(schedules[team], Date.now()) };
     });
     pins.sync(schedules, teamRecords(standings), getSettings().pinsOn, Date.now());
-    var team = chooseTeam(entries, nearStart, heldGame());
+    var team = chooseTeam(entries, nearStart, heldGame(), lastEndedGame());
     localStorage.setItem('shownTeam', team);
     showTeam(team, schedules[team], standings, entries.filter(function(e) { return e.team !== team; }));
   }

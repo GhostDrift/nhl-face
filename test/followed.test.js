@@ -29,3 +29,14 @@ test('a held suspended game stays shown', function() {
 test('with nothing to show, team 1', function() {
   assert.strictEqual(chooseTeam([entry('BOS'), entry('TOR')], never, null), 'BOS');
 });
+
+test('of two finals with the same puck drop, the one that ended last stays up', function() {
+  var vgk = game(-3, { gameState: 'OFF' }), lak = game(-3, { gameState: 'OFF' });
+  var entries = [entry('VGK', vgk), entry('LAK', lak)];
+  assert.strictEqual(chooseTeam(entries, never, null, lak.id), 'LAK');
+});
+
+test('without knowing which final ended last, the later puck drop stays up', function() {
+  var entries = [entry('VGK', game(-3, { gameState: 'OFF' })), entry('LAK', game(-2, { gameState: 'OFF' }))];
+  assert.strictEqual(chooseTeam(entries, never, null, null), 'LAK');
+});
