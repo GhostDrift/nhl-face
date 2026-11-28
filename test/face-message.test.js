@@ -2,7 +2,7 @@ var test = require('node:test');
 var assert = require('node:assert');
 var keys = require('message_keys');
 var faceMessage = require('../src/pkjs/face-message').faceMessage;
-var gameMessage = require('../src/pkjs/face-message').gameMessage;
+var gameFields = require('../src/pkjs/face-message').gameFields;
 var teamGames = require('../src/pkjs/schedule').teamGames;
 var shownGame = require('../src/pkjs/schedule').shownGame;
 var settings = require('../src/pkjs/settings');
@@ -145,10 +145,10 @@ test('away colors on an away day, if turned on', function() {
   assert.strictEqual(message({ awayToday: true, settings: off })[keys.ColorPrimary], home[keys.ColorPrimary]);
 });
 
-test('gameMessage has just the game and its refresh', function() {
+test('gameFields has just the game, not the team or the refresh', function() {
   var live = game(-1, { gameState: 'LIVE', id: 1 });
-  var msg = gameMessage('BOS', shownGame(teamGames(f.schedule(live), NOW), scoreboard()), SETTINGS, NOW);
+  var msg = gameFields('BOS', shownGame(teamGames(f.schedule(live), NOW), scoreboard()), SETTINGS);
   assert.strictEqual(msg[keys.GameState], 2);
   assert.strictEqual(msg[keys.TeamName], undefined);
-  assert.strictEqual(msg[keys.RefreshMins], 1);
+  assert.strictEqual(msg[keys.RefreshMins], undefined);
 });

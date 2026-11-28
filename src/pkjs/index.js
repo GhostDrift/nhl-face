@@ -5,14 +5,9 @@ var timeline = require('./timeline');
 var pins = timeline.createPins({ timeline: timeline.phoneTimeline(Pebble), localStorage: localStorage });
 var shownTeam = require('./shown-team').createShownTeam({ localStorage: localStorage });
 var getPlayoffSeasonId = require('./schedule').getPlayoffSeasonId;
-var isLive = require('./schedule').isLive;
-var isOver = require('./schedule').isOver;
-var isCalledOff = require('./schedule').isCalledOff;
-var gameEvents = require('./game-events');
 var faceMessage = require('./face-message').faceMessage;
-var gameMessage = require('./face-message').gameMessage;
 var shownGame = require('./schedule').shownGame;
-var keys = require('message_keys');
+var nhlFeed = require('./nhl-feed');
 
 // Runs in the settings page: shows only the picked teams' Classic colors options.
 function clayCustom() {
@@ -37,111 +32,20 @@ function clayCustom() {
 
 var clay = new Clay(clayConfig, clayCustom, { autoHandleEvents: false });
 
-var feed = require('./nhl-feed').xhrFeed();
-// What the watch should buzz for, besides goals.
-var BUZZ_PERIOD = 1, BUZZ_FINAL = 2;
-// Which team a goal buzz is for.
-var GOAL_MINE = 1, GOAL_OPP = 2;
-// While a game is live, check the scoreboard this often between the regular
-// once-a-minute updates. The NHL feed is cached for about this long, so faster
-// polling would just fetch the same data again.
-var LIVE_POLL_MS = 20 * 1000;
-// During intermission, check this often until its last few minutes.
-var INTERMISSION_POLL_MS = 2 * 60 * 1000;
-var INTERMISSION_END_SECS = 150;
-// How many times to check for a goal that's in the score but not the goal list yet,
-// LIVE_POLL_MS apart.
-var GOAL_BANNER_TRIES = 9;
+var feed = nhlFeed.xhrFeed();
+var gameWatch = require('./game-watch').createGameWatch({ feed: feed, localStorage: localStorage, send: sendToWatch });
 
 // Everything picked on the settings page.
 function getSettings() {
   return settings.read(localStorage);
 }
 
-// What was seen at the last game-events check, kept between checks.
-function loadLastSeen() {
-  try { return JSON.parse(localStorage.getItem('lastSeen')); } catch (e) { return null; }
-}
-
-function saveLastSeen(lastSeen) {
-  localStorage.setItem('lastSeen', JSON.stringify(lastSeen));
-}
-
-// Adds what game-events found, from check or bannerFor, to msg for the watch.
-function addEvents(msg, events) {
-  if (events.goal) msg[keys.GoalScored] = events.goal === 'mine' ? GOAL_MINE : GOAL_OPP;
-  var banner = events.banner;
-  if (banner && banner.scorer !== undefined) {
-    msg[keys.GoalScorer] = banner.scorer;
-    msg[keys.GoalAssists] = banner.assists;
-    msg[keys.GoalTime] = banner.time;
-    msg[keys.GoalBannerSecs] = banner.secs;
-  }
-  if (banner) msg[keys.GoalScore] = banner.score;
-  if (events.stage) msg[keys.GameBuzz] = events.stage === 'period' ? BUZZ_PERIOD : BUZZ_FINAL;
-}
-
-// Sends the banner for the team's goal that brought its score to score once the
-// scoreboard lists it, checking again a few times, unless the team scores again first.
-function sendGoalBanner(team, game, score, tries) {
-  setTimeout(function() {
-    getScoreboardGame(game, function(found) {
-      var result = gameEvents.bannerFor(loadLastSeen(), team, game.id, found, score, getSettings(), Date.now());
-      if (result.outdated) return;
-      if (result.banner) {
-        saveLastSeen(result.lastSeen);
-        var msg = {};
-        addEvents(msg, result);
-        sendToWatch(msg);
-      } else if (tries > 1) {
-        sendGoalBanner(team, game, score, tries - 1);
-      }
-    });
-  }, LIVE_POLL_MS);
-}
-
-// Calls back with the scoreboard entry, including its goal list, for a game.
+// Calls back with the scoreboard entry for game, or null.
 function getScoreboardGame(game, callback) {
   feed.scoreboard(game.gameDate, function(err, data) {
-    var found = null;
-    if (!err) {
-      data.games.forEach(function(g) {
-        if (g.id === game.id) found = g;
-      });
-    }
-    callback(found);
+    if (err) console.log(err.message);
+    callback(err ? null : nhlFeed.findGame(data, game.id));
   });
-}
-
-// Runs the game-events check for team's shown game, from shownGame, and adds whatever
-// the watch should buzz for or show to msg; a goal banner not ready yet is sent later.
-// Returns true if anything happened.
-function checkGame(team, shown, msg) {
-  var events = gameEvents.check(loadLastSeen(), team, shown, getSettings(), Date.now());
-  saveLastSeen(events.lastSeen);
-  addEvents(msg, events);
-  if (events.bannerWaiting !== null) {
-    sendGoalBanner(team, shown.game, events.bannerWaiting, GOAL_BANNER_TRIES);
-  }
-  return events.changed;
-}
-
-// The live game being polled between regular updates, if any.
-var livePoll = null;
-
-function stopLivePoll() {
-  if (livePoll) clearTimeout(livePoll.timer);
-  livePoll = null;
-}
-
-// How long until the next scoreboard check: less often through most of an
-// intermission, since nothing happens until the next period starts.
-function pollDelay(found) {
-  var clock = found && isLive(found) && found.clock;
-  if (clock && clock.inIntermission && clock.secondsRemaining > INTERMISSION_END_SECS) {
-    return Math.min(INTERMISSION_POLL_MS, (clock.secondsRemaining - INTERMISSION_END_SECS) * 1000);
-  }
-  return LIVE_POLL_MS;
 }
 
 // Starts the final hold for the shown game that just ended, with an update now to show
@@ -150,39 +54,6 @@ function gameEnded(game) {
   var until = shownTeam.gameEnded(game, Date.now());
   setTimeout(update, until - Date.now() + 1000);
   update();
-}
-
-// Polls the scoreboard for a live or about-to-start game and messages the watch only
-// when there's puck drop, a goal, a period starting or ending, or the final horn. Once
-// the game ends, does a full update.
-function startLivePoll(team, game) {
-  if (livePoll && livePoll.team === team && livePoll.id === game.id) return;
-  stopLivePoll();
-  var poll = livePoll = { team: team, id: game.id, timer: null };
-  function tick() {
-    getScoreboardGame(game, function(found) {
-      if (livePoll !== poll) return;
-      // A suspended game is over for now, though not finished, so it ends the polling
-      // without any events.
-      var over = found && (isOver(found) || isCalledOff(found));
-      var shown = shownGame(null, found);
-      if (shown.kind === 'live' || shown.kind === 'final') {
-        var msg = {};
-        if (checkGame(team, shown, msg)) {
-          var gm = gameMessage(team, shown, getSettings(), Date.now());
-          for (var k in gm) msg[k] = gm[k];
-          sendToWatch(msg);
-        }
-      }
-      if (over) {
-        stopLivePoll();
-        gameEnded(found);
-      } else {
-        poll.timer = setTimeout(tick, pollDelay(found));
-      }
-    });
-  }
-  poll.timer = setTimeout(tick, LIVE_POLL_MS);
 }
 
 function sendToWatch(msg) {
@@ -227,16 +98,17 @@ function showTeam(choice, standings) {
     function finish(scoreboard) {
       input.scoreboard = scoreboard;
       var msg = faceMessage(input);
-      checkGame(team, shownGame(input.games, scoreboard), msg);
+      var events = gameWatch.check(team, shownGame(input.games, scoreboard)).fields;
+      for (var k in events) msg[k] = events[k];
       sendToWatch(msg);
     }
     var game = choice.pollGame;
     if (!game) {
-      stopLivePoll();
+      gameWatch.stop();
       finish(null);
       return;
     }
-    startLivePoll(team, game);
+    gameWatch.watch(team, game, gameEnded);
     // The schedule lacks the period clock and lags at puck drop, so check the
     // daily scoreboard too.
     getScoreboardGame(game, finish);

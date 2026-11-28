@@ -182,12 +182,10 @@ function copyInto(msg, fields) {
   for (var k in fields) msg[k] = fields[k];
 }
 
-// The game bubble's fields for team's shown game, from schedule.shownGame, and the
-// refresh interval for it alone.
-function gameMessage(team, shown, settings, now) {
-  var msg = buildGameFields(team, shown, settings);
-  msg[keys.RefreshMins] = refreshMinutes(shown, now);
-  return msg;
+// The game bubble's fields for team's shown game, from schedule.shownGame, without the
+// refresh interval.
+function gameFields(team, shown, settings) {
+  return buildGameFields(team, shown, settings);
 }
 
 // Everything the watch shows for the shown team, from:
@@ -221,10 +219,11 @@ function faceMessage(input) {
   if (input.bracket) copyInto(msg, buildPlayoffFields(team, input.bracket, games, input.platform));
   colors.applyScheme(msg, scheme, away);
 
-  var gm = gameMessage(team, schedule.shownGame(games, input.scoreboard), settings, input.now);
+  var shown = schedule.shownGame(games, input.scoreboard);
+  var gm = buildGameFields(team, shown, settings);
   gm[keys.RefreshMins] = (input.others || []).reduce(function(mins, other) {
     return Math.min(mins, refreshMinutes(schedule.shownGame(other.games, null), input.now));
-  }, gm[keys.RefreshMins]);
+  }, refreshMinutes(shown, input.now));
   // With no game to show, say where the season stands instead.
   var status = gm[keys.GameState] === STATE_NONE && seasonStatus(team, input.standings, input.bracket);
   if (status) {
@@ -235,4 +234,4 @@ function faceMessage(input) {
   return msg;
 }
 
-module.exports = { faceMessage: faceMessage, gameMessage: gameMessage };
+module.exports = { faceMessage: faceMessage, gameFields: gameFields };

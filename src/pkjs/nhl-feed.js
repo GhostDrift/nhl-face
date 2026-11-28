@@ -8,7 +8,7 @@
 //     the NHL's season id, such as 20252026.
 //
 // xhrFeed reads them from the NHL's web API, on the phone. Tests use a stand-in with
-// the same reads.
+// the same reads. findGame picks one game off a scoreboard.
 
 var API = 'https://api-web.nhle.com/v1';
 
@@ -41,4 +41,9 @@ function xhrFeed() {
   };
 }
 
-module.exports = { xhrFeed: xhrFeed };
+// The game with id on a day's scoreboard, from the scoreboard read, or null.
+function findGame(scoreboard, id) {
+  return scoreboard.games.filter(function(g) { return g.id === id; })[0] || null;
+}
+
+module.exports = { xhrFeed: xhrFeed, findGame: findGame };
