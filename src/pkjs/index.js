@@ -1,12 +1,9 @@
 var Clay = require('pebble-clay');
 var clayConfig = require('./config');
-var chooseTeam = require('./followed').chooseTeam;
 var settings = require('./settings');
 var timeline = require('./timeline');
 var pins = timeline.createPins({ timeline: timeline.phoneTimeline(Pebble), localStorage: localStorage });
-var teamGames = require('./schedule').teamGames;
-var nextOrDelayed = require('./schedule').nextOrDelayed;
-var awayToday = require('./schedule').awayToday;
+var shownTeam = require('./shown-team').createShownTeam({ localStorage: localStorage });
 var getPlayoffSeasonId = require('./schedule').getPlayoffSeasonId;
 var isLive = require('./schedule').isLive;
 var isOver = require('./schedule').isOver;
@@ -50,17 +47,12 @@ var GOAL_MINE = 1, GOAL_OPP = 2;
 // once-a-minute updates. The NHL feed is cached for about this long, so faster
 // polling would just fetch the same data again.
 var LIVE_POLL_MS = 20 * 1000;
-// Start polling for puck drop this long before the scheduled start. The season
-// schedule is slow to show a game as live, so the scoreboard is what's watched.
-var PUCK_DROP_WATCH_MS = 15 * 60 * 1000;
 // During intermission, check this often until its last few minutes.
 var INTERMISSION_POLL_MS = 2 * 60 * 1000;
 var INTERMISSION_END_SECS = 150;
 // How many times to check for a goal that's in the score but not the goal list yet,
 // LIVE_POLL_MS apart.
 var GOAL_BANNER_TRIES = 9;
-// How long a game that just ended keeps the face before another followed team's game.
-var FINAL_HOLD_MS = 2 * 60 * 1000;
 
 // Everything picked on the settings page.
 function getSettings() {
@@ -85,11 +77,6 @@ function getJSON(url, callback) {
   xhr.open('GET', url);
   xhr.timeout = 15000;
   xhr.send();
-}
-
-// True when the game is about to start, or should have and isn't live yet.
-function nearStart(game) {
-  return !!game && Date.parse(game.startTimeUTC) - Date.now() < PUCK_DROP_WATCH_MS;
 }
 
 // What was seen at the last game-events check, kept between checks.
@@ -178,42 +165,12 @@ function pollDelay(found) {
   return LIVE_POLL_MS;
 }
 
-// Keeps the just-ended game on the face for a little, then updates to move on.
-function holdFinal(game) {
-  localStorage.setItem('finalHold', JSON.stringify({ id: game.id, until: Date.now() + FINAL_HOLD_MS }));
-  setTimeout(update, FINAL_HOLD_MS + 1000);
-}
-
-function loadHold() {
-  try { return JSON.parse(localStorage.getItem('finalHold')); } catch (e) { return null; }
-}
-
-// The id of the game whose final is being held, if any.
-function heldGame() {
-  var hold = loadHold();
-  return hold && Date.now() < hold.until ? hold.id : null;
-}
-
-// The id of the last game seen to end, held or not. Two games can share a puck drop,
-// so only this says which final went up last.
-function lastEndedGame() {
-  var hold = loadHold();
-  return hold ? hold.id : null;
-}
-
-// Whether team plays away today, from its schedule, remembered for the day so the
-// face keeps its colors when a schedule fetch fails. Without the schedule, the last
-// answer for the team today, else false.
-function awayTodayFor(team, schedule) {
-  var now = Date.now(), day = new Date(now).toDateString();
-  if (schedule) {
-    var away = awayToday(team, schedule, now);
-    localStorage.setItem('awayToday', JSON.stringify({ team: team, day: day, away: away }));
-    return away;
-  }
-  var saved = null;
-  try { saved = JSON.parse(localStorage.getItem('awayToday')); } catch (e) {}
-  return !!saved && saved.team === team && saved.day === day && saved.away;
+// Starts the final hold for the shown game that just ended, with an update now to show
+// its final and another when the hold ends to move on.
+function gameEnded(game) {
+  var until = shownTeam.gameEnded(game, Date.now());
+  setTimeout(update, until - Date.now() + 1000);
+  update();
 }
 
 // Polls the scoreboard for a live or about-to-start game and messages the watch only
@@ -241,8 +198,7 @@ function startLivePoll(team, game) {
       }
       if (over) {
         stopLivePoll();
-        holdFinal(found);
-        update();
+        gameEnded(found);
       } else {
         poll.timer = setTimeout(tick, pollDelay(found));
       }
@@ -274,14 +230,14 @@ function platform() {
   return info ? info.platform : null;
 }
 
-// Sends the watch everything for team. Without a schedule the game stays as it is.
-// others are the other followed teams, as chooseTeam takes them, so one of their games
-// starting soon gets the same quick updates as the team's own.
-function showTeam(team, schedule, standings, others) {
-  var input = { team: team, games: null, scoreboard: null, standings: standings, bracket: null,
-                settings: getSettings(), platform: platform(), others: others,
-                awayToday: awayTodayFor(team, schedule), now: Date.now() };
-  if (!schedule) {
+// Sends the watch everything for the shown team, from choice, what shownTeam.choose
+// picked. Without its schedule the game stays as it is.
+function showTeam(choice, standings) {
+  var team = choice.team;
+  var input = { team: team, games: choice.games, scoreboard: null, standings: standings, bracket: null,
+                settings: getSettings(), platform: platform(), others: choice.others,
+                awayToday: choice.away, now: Date.now() };
+  if (!choice.schedule) {
     sendToWatch(faceMessage(input));
     return;
   }
@@ -290,7 +246,6 @@ function showTeam(team, schedule, standings, others) {
   function showGame(bracket) {
     input.bracket = bracket;
     input.now = Date.now();
-    input.games = teamGames(schedule, input.now);
     function finish(scoreboard) {
       input.scoreboard = scoreboard;
       var msg = faceMessage(input);
@@ -298,8 +253,7 @@ function showTeam(team, schedule, standings, others) {
       checkGame(team, shown, shown.live ? scoreboard : null, msg);
       sendToWatch(msg);
     }
-    var upcoming = nextOrDelayed(input.games);
-    var game = input.games.live || (nearStart(upcoming) && upcoming);
+    var game = choice.pollGame;
     if (!game) {
       stopLivePoll();
       finish(null);
@@ -311,7 +265,7 @@ function showTeam(team, schedule, standings, others) {
     getScoreboardGame(game, finish);
   }
 
-  var season = getPlayoffSeasonId(schedule);
+  var season = getPlayoffSeasonId(choice.schedule);
   if (!season) {
     showGame(null);
     return;
@@ -322,27 +276,18 @@ function showTeam(team, schedule, standings, others) {
   });
 }
 
-// Fetches every followed team's schedule, then shows the one chooseTeam picks. If any
-// schedule is missing, stays on the team already showing rather than choosing without it.
+// Fetches every followed team's schedule, keeps the pins, and shows the team
+// shownTeam picks.
 function update() {
   var followed = getSettings().followedTeams;
   var standings = null, schedules = {};
   var pending = followed.length + 1;
   function done() {
     if (--pending > 0) return;
-    var complete = followed.every(function(team) { return schedules[team]; });
-    if (!complete) {
-      var last = localStorage.getItem('shownTeam');
-      showTeam(followed.indexOf(last) >= 0 ? last : followed[0], null, standings, []);
-      return;
-    }
-    var entries = followed.map(function(team) {
-      return { team: team, games: teamGames(schedules[team], Date.now()) };
-    });
-    pins.sync(schedules, teamRecords(standings), getSettings().pinsOn, Date.now());
-    var team = chooseTeam(entries, nearStart, heldGame(), lastEndedGame());
-    localStorage.setItem('shownTeam', team);
-    showTeam(team, schedules[team], standings, entries.filter(function(e) { return e.team !== team; }));
+    var now = Date.now();
+    var choice = shownTeam.choose(followed, schedules, now);
+    if (choice.schedule) pins.sync(schedules, teamRecords(standings), getSettings().pinsOn, now);
+    showTeam(choice, standings);
   }
 
   getJSON(API + '/standings/now', function(err, data) {
