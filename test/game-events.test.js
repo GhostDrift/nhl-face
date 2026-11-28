@@ -1,6 +1,7 @@
 var test = require('node:test');
 var assert = require('node:assert');
 var events = require('../src/pkjs/game-events');
+var shownGame = require('../src/pkjs/schedule').shownGame;
 var f = require('./fixtures');
 var NOW = f.NOW;
 
@@ -25,12 +26,14 @@ function board(period, away, home, opts) {
   };
 }
 
+// The shown game for scoreboard entry b, live or over.
 function live(b) {
-  return { live: b, suspended: null, recentFinal: null, delayed: null, next: null };
+  return shownGame(null, b);
 }
 
+// The shown game for b as the schedule's recent final, without the scoreboard.
 function final(b) {
-  return { live: null, suspended: null, recentFinal: b, delayed: null, next: null };
+  return shownGame({ live: null, suspended: null, recentFinal: b, delayed: null, next: null }, null);
 }
 
 function goal(away, home, extra) {
@@ -45,7 +48,7 @@ function goal(away, home, extra) {
 function run(snapshots, s, games) {
   var seen = null;
   return snapshots.map(function(b) {
-    var r = events.check(seen, 'BOS', (games || live)(b), b, s || SETTINGS, NOW);
+    var r = events.check(seen, 'BOS', (games || live)(b), s || SETTINGS, NOW);
     seen = r.lastSeen;
     return r;
   });
@@ -121,16 +124,17 @@ test('periods starting and ending buzz, if turned on', function() {
 
 test('the final horn buzzes only for a game seen being played', function() {
   var seen = run([board(3, 2, 1)])[0].lastSeen;
-  var r = events.check(seen, 'BOS', final(board(3, 2, 1, { state: 'OFF' })), null, SETTINGS, NOW);
+  var r = events.check(seen, 'BOS', final(board(3, 2, 1, { state: 'OFF' })), SETTINGS, NOW);
   assert.strictEqual(r.stage, 'final');
-  r = events.check(null, 'BOS', final(board(3, 2, 1, { state: 'OFF' })), null, SETTINGS, NOW);
+  r = events.check(null, 'BOS', final(board(3, 2, 1, { state: 'OFF' })), SETTINGS, NOW);
   assert.strictEqual(r.stage, null);
 });
 
 test('a suspended game never counts as ending', function() {
   var seen = run([board(2, 1, 1)])[0].lastSeen;
   var b = board(2, 1, 1, { state: 'OFF' });
-  var r = events.check(seen, 'BOS', { live: null, suspended: b, recentFinal: null, delayed: null, next: null }, null, SETTINGS, NOW);
+  var susp = shownGame({ live: null, suspended: b, recentFinal: null, delayed: null, next: null }, null);
+  var r = events.check(seen, 'BOS', susp, SETTINGS, NOW);
   assert.strictEqual(r.stage, null);
   assert.strictEqual(r.changed, false);
   assert.deepStrictEqual(r.lastSeen.stage, seen.stage);

@@ -11,7 +11,8 @@ var nextOrDelayed = schedule.nextOrDelayed;
 var periodLabel = gameEvents.periodLabel, scoreLine = gameEvents.scoreLine, ordinal = gameEvents.ordinal;
 
 // What the game bubble shows, as the watch knows it.
-var STATE_NONE = 0, STATE_NEXT = 1, STATE_LIVE = 2, STATE_FINAL = 3;
+var wire = require('./watch-message');
+var STATE_NONE = wire.STATE_NONE, STATE_NEXT = wire.STATE_NEXT, STATE_LIVE = wire.STATE_LIVE, STATE_FINAL = wire.STATE_FINAL;
 // How often to ask again without a schedule to go by.
 var NO_SCHEDULE_MINS = 10;
 
@@ -23,14 +24,11 @@ function teamScheme(team, settings) {
   return picked || info;
 }
 
-// The game to show, from games, teamGames' pick: a live game, a suspended game, a
-// recent final, or else the delayed or next game.
-function buildGameFields(team, games, liveScore, settings) {
+// The game bubble's fields for team's shown game, from schedule.shownGame.
+function buildGameFields(team, shown, settings) {
   var msg = {};
-  var g;
-  var upcoming = nextOrDelayed(games);
-  if (games.live) {
-    g = liveScore || games.live;
+  var g = shown.game;
+  if (shown.kind === 'live') {
     var status = periodLabel(g.periodDescriptor);
     if (g.clock) {
       status += g.clock.inIntermission ? ' INT' : ' ' + g.clock.timeRemaining;
@@ -40,22 +38,20 @@ function buildGameFields(team, games, liveScore, settings) {
     msg[keys.GameLine2] = scoreLine(g);
     // Only the scoreboard has shots; without it, or with shots turned off in settings,
     // the watch keeps the record row.
-    if (liveScore && settings.showShots) {
+    if (shown.scoreboard && settings.showShots) {
       msg[keys.GameAwayShots] = String(g.awayTeam.sog || 0);
       msg[keys.GameHomeShots] = String(g.homeTeam.sog || 0);
     }
-  } else if (games.suspended) {
+  } else if (shown.kind === 'suspended') {
     msg[keys.GameState] = STATE_FINAL;
     msg[keys.GameLine1] = 'SUSPENDED';
-    msg[keys.GameLine2] = scoreLine(games.suspended);
-  } else if (games.recentFinal) {
-    g = games.recentFinal;
+    msg[keys.GameLine2] = scoreLine(g);
+  } else if (shown.kind === 'final') {
     var last = g.gameOutcome && g.gameOutcome.lastPeriodType;
     msg[keys.GameState] = STATE_FINAL;
     msg[keys.GameLine1] = 'FINAL' + (last && last !== 'REG' ? '/' + last : '');
     msg[keys.GameLine2] = scoreLine(g);
-  } else if (upcoming) {
-    g = upcoming;
+  } else if (shown.kind === 'upcoming') {
     var home = g.homeTeam.abbrev === team;
     msg[keys.GameState] = STATE_NEXT;
     msg[keys.GameStart] = Math.floor(Date.parse(g.startTimeUTC) / 1000);
@@ -67,16 +63,15 @@ function buildGameFields(team, games, liveScore, settings) {
   return msg;
 }
 
-function refreshMinutes(games, liveScore, now) {
-  if (games.live) {
-    var clock = liveScore && liveScore.clock;
+// How soon the watch should ask again for a shown game, from schedule.shownGame: every
+// minute while it's live, every 5 in an intermission or the hour before puck drop,
+// else every 30.
+function refreshMinutes(shown, now) {
+  if (shown.kind === 'live') {
+    var clock = shown.scoreboard && shown.scoreboard.clock;
     return clock && clock.inIntermission ? 5 : 1;
   }
-  var upcoming = nextOrDelayed(games);
-  if (upcoming) {
-    var mins = (Date.parse(upcoming.startTimeUTC) - now) / 60000;
-    if (mins < 60) return 5;
-  }
+  if (shown.kind === 'upcoming' && (Date.parse(shown.game.startTimeUTC) - now) / 60000 < 60) return 5;
   return 30;
 }
 
@@ -188,12 +183,10 @@ function copyInto(msg, fields) {
   for (var k in fields) msg[k] = fields[k];
 }
 
-// The game bubble's fields for team's game from games, with liveScore its scoreboard
-// entry if it's live and fetched, and the refresh interval for it alone.
-function gameMessage(team, games, liveScore, settings, now) {
-  var msg = buildGameFields(team, games, liveScore, settings);
-  msg[keys.RefreshMins] = refreshMinutes(games, liveScore, now);
-  return msg;
+// The game bubble's fields for team's shown game, from schedule.shownGame, without the
+// refresh interval.
+function gameFields(team, shown, settings) {
+  return buildGameFields(team, shown, settings);
 }
 
 // Everything the watch shows for the shown team, from:
@@ -201,7 +194,7 @@ function gameMessage(team, games, liveScore, settings, now) {
 //   games: teamGames' pick from its schedule, or null without a schedule, which keeps
 //     the watch's game as it is.
 //   scoreboard: the scoreboard entry for its live or about-to-start game, if fetched.
-//     It can show a game live before the schedule does.
+//     It can show a game live, or over, before the schedule does.
 //   standings, bracket: the NHL's, either one null if not fetched or not needed.
 //   settings: from settings.read.
 //   platform: the watch model, such as 'emery'.
@@ -227,12 +220,11 @@ function faceMessage(input) {
   if (input.bracket) copyInto(msg, buildPlayoffFields(team, input.bracket, games, input.platform));
   colors.applyScheme(msg, scheme, away);
 
-  var shown = schedule.withScoreboard(games, input.scoreboard);
-  var liveScore = shown.live ? input.scoreboard || null : null;
-  var gm = gameMessage(team, shown, liveScore, settings, input.now);
+  var shown = schedule.shownGame(games, input.scoreboard);
+  var gm = buildGameFields(team, shown, settings);
   gm[keys.RefreshMins] = (input.others || []).reduce(function(mins, other) {
-    return Math.min(mins, refreshMinutes(other.games, null, input.now));
-  }, gm[keys.RefreshMins]);
+    return Math.min(mins, refreshMinutes(schedule.shownGame(other.games, null), input.now));
+  }, refreshMinutes(shown, input.now));
   // With no game to show, say where the season stands instead.
   var status = gm[keys.GameState] === STATE_NONE && seasonStatus(team, input.standings, input.bracket);
   if (status) {
@@ -243,4 +235,4 @@ function faceMessage(input) {
   return msg;
 }
 
-module.exports = { faceMessage: faceMessage, gameMessage: gameMessage };
+module.exports = { faceMessage: faceMessage, gameFields: gameFields };

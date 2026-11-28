@@ -78,3 +78,39 @@ test('getPlayoffSeasonId is the season once only playoff games are left', functi
   var cancelled = game(2, { gameScheduleState: 'CNCL' });
   assert.strictEqual(s.getPlayoffSeasonId(f.schedule(regular, cancelled, playoff)), 20252026);
 });
+
+function shown(sched, scoreboard) {
+  var r = s.shownGame(sched && s.teamGames(sched, NOW), scoreboard || null);
+  return { kind: r.kind, id: r.game && r.game.id, scoreboard: !!r.scoreboard };
+}
+
+test('the shown game: live, suspended, final, then the delayed or next game', function() {
+  var live = game(-1, { gameState: 'LIVE' }), final = game(-3, { gameState: 'OFF' });
+  var susp = game(-2, { gameState: 'OFF', gameScheduleState: 'SUSP' }), next = game(26);
+  assert.deepStrictEqual(shown(f.schedule(final, live, next)), { kind: 'live', id: live.id, scoreboard: false });
+  assert.deepStrictEqual(shown(f.schedule(susp, next)), { kind: 'suspended', id: susp.id, scoreboard: false });
+  assert.deepStrictEqual(shown(f.schedule(final, next)), { kind: 'final', id: final.id, scoreboard: false });
+  assert.deepStrictEqual(shown(f.schedule(next)), { kind: 'upcoming', id: next.id, scoreboard: false });
+  assert.deepStrictEqual(shown(f.schedule()), { kind: 'none', id: null, scoreboard: false });
+  assert.deepStrictEqual(shown(null), { kind: 'none', id: null, scoreboard: false });
+});
+
+test('the scoreboard shows the game live, or over, ahead of the schedule', function() {
+  var next = game(0.1);
+  var board = { id: next.id, gameState: 'LIVE', awayTeam: next.awayTeam, homeTeam: next.homeTeam };
+  assert.deepStrictEqual(shown(f.schedule(next), board), { kind: 'live', id: next.id, scoreboard: true });
+  var live = game(-2.5, { gameState: 'LIVE' });
+  var over = { id: live.id, gameState: 'OFF', awayTeam: live.awayTeam, homeTeam: live.homeTeam };
+  assert.deepStrictEqual(shown(f.schedule(live), over), { kind: 'final', id: live.id, scoreboard: true });
+  assert.deepStrictEqual(shown(null, over), { kind: 'final', id: live.id, scoreboard: true });
+});
+
+test('a scoreboard that isn\'t live or over leaves the schedule\'s pick', function() {
+  var next = game(0.1), live = game(-1, { gameState: 'LIVE' });
+  var pre = { id: next.id, gameState: 'PRE', awayTeam: next.awayTeam, homeTeam: next.homeTeam };
+  assert.deepStrictEqual(shown(f.schedule(next), pre), { kind: 'upcoming', id: next.id, scoreboard: false });
+  var lagging = { id: live.id, gameState: 'PRE', awayTeam: live.awayTeam, homeTeam: live.homeTeam };
+  assert.deepStrictEqual(shown(f.schedule(live), lagging), { kind: 'live', id: live.id, scoreboard: true });
+  var suspended = { id: live.id, gameState: 'OFF', gameScheduleState: 'SUSP', awayTeam: live.awayTeam, homeTeam: live.homeTeam };
+  assert.deepStrictEqual(shown(null, suspended), { kind: 'none', id: null, scoreboard: false });
+});

@@ -28,6 +28,14 @@ _Avoid_: Late game, pending game
 A followed team's game that finished within 6 hours of its puck drop. The face shows it until then.
 _Avoid_: Recent game, last game, result
 
+**Final hold**:
+The 2 minutes after the shown team's game ends, during which its final stays on the face, even over another followed team's live game.
+_Avoid_: Final pause, grace period
+
+**Last final**:
+The recent final seen to end most recently. It stays on the face once no followed team's game is live.
+_Avoid_: Latest result, last game
+
 **Called-off game**:
 A postponed, suspended or cancelled game.
 _Avoid_: Stopped game, off game
@@ -43,6 +51,16 @@ _Avoid_: Paused game, interrupted game
 **Cancelled game**:
 A game the NHL has called off for good.
 _Avoid_: Postponed game, removed game
+
+### Face
+
+**Shown game**:
+The current game being shown on the watch face: live, suspended, final, upcoming, or none.
+_Avoid_: Current game, visible game
+
+**Buzz**:
+When the watch vibrates. A goal, a period starting or ending, or the final horn in the shown game can trigger one.
+_Avoid_: Vibe, alert
 
 ### Timeline
 

@@ -62,17 +62,26 @@ function nextOrDelayed(games) {
   return games.delayed || games.next;
 }
 
-// A teamGames pick with only game, as kind, such as 'live'.
-function onlyGame(kind, game) {
-  var games = { live: null, suspended: null, recentFinal: null, delayed: null, next: null };
-  games[kind] = game;
-  return games;
-}
-
-// games, from teamGames, with scoreboard's game as the live game when the scoreboard
-// shows it live before the schedule does, as it can at puck drop.
-function withScoreboard(games, scoreboard) {
-  return !games.live && scoreboard && isLive(scoreboard) ? onlyGame('live', scoreboard) : games;
+// The shown game, from games, teamGames' pick from the shown team's schedule, or null
+// for none, and scoreboard, the daily scoreboard's entry for its live or about-to-start
+// game, if fetched. The scoreboard is ahead of the schedule, so when it shows the game
+// live or over, that's what's shown. Returns { kind, game, scoreboard }:
+//   kind: 'live', 'suspended', 'final', 'upcoming' (the delayed or next game), or
+//     'none'.
+//   game: the game, from the scoreboard when it has it, else the schedule. Null for
+//     'none'.
+//   scoreboard: the scoreboard entry, with the clock, shots and goal list, for a live
+//     or final game when fetched, else null.
+function shownGame(games, scoreboard) {
+  var board = scoreboard && !isCalledOff(scoreboard) ? scoreboard : null;
+  if (board && isLive(board)) return { kind: 'live', game: board, scoreboard: board };
+  if (board && isOver(board)) return { kind: 'final', game: board, scoreboard: board };
+  if (games && games.live) return { kind: 'live', game: board || games.live, scoreboard: board };
+  if (games && games.suspended) return { kind: 'suspended', game: games.suspended, scoreboard: null };
+  if (games && games.recentFinal) return { kind: 'final', game: games.recentFinal, scoreboard: null };
+  var upcoming = games && nextOrDelayed(games);
+  if (upcoming) return { kind: 'upcoming', game: upcoming, scoreboard: null };
+  return { kind: 'none', game: null, scoreboard: null };
 }
 
 // True when the team plays an away game today, by the phone's clock. Postponed and
@@ -101,8 +110,7 @@ function getPlayoffSeasonId(schedule) {
 module.exports = {
   teamGames: teamGames,
   nextOrDelayed: nextOrDelayed,
-  onlyGame: onlyGame,
-  withScoreboard: withScoreboard,
+  shownGame: shownGame,
   awayToday: awayToday,
   getPlayoffSeasonId: getPlayoffSeasonId,
   isLive: isLive,
