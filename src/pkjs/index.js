@@ -37,7 +37,7 @@ function clayCustom() {
 
 var clay = new Clay(clayConfig, clayCustom, { autoHandleEvents: false });
 
-var API = 'https://api-web.nhle.com/v1';
+var feed = require('./nhl-feed').xhrFeed();
 // What the watch should buzz for, besides goals.
 var BUZZ_PERIOD = 1, BUZZ_FINAL = 2;
 // Which team a goal buzz is for.
@@ -56,26 +56,6 @@ var GOAL_BANNER_TRIES = 9;
 // Everything picked on the settings page.
 function getSettings() {
   return settings.read(localStorage);
-}
-
-function getJSON(url, callback) {
-  var xhr = new XMLHttpRequest();
-  xhr.onload = function() {
-    if (xhr.status !== 200) {
-      callback(new Error('HTTP ' + xhr.status + ' for ' + url));
-      return;
-    }
-    try {
-      callback(null, JSON.parse(xhr.responseText));
-    } catch (e) {
-      callback(e);
-    }
-  };
-  xhr.onerror = function() { callback(new Error('Network error for ' + url)); };
-  xhr.ontimeout = xhr.onerror;
-  xhr.open('GET', url);
-  xhr.timeout = 15000;
-  xhr.send();
 }
 
 // What was seen at the last game-events check, kept between checks.
@@ -122,7 +102,7 @@ function sendGoalBanner(team, game, score, tries) {
 
 // Calls back with the scoreboard entry, including its goal list, for a game.
 function getScoreboardGame(game, callback) {
-  getJSON(API + '/score/' + game.gameDate, function(err, data) {
+  feed.scoreboard(game.gameDate, function(err, data) {
     var found = null;
     if (!err) {
       data.games.forEach(function(g) {
@@ -267,7 +247,7 @@ function showTeam(choice, standings) {
     showGame(null);
     return;
   }
-  getJSON(API + '/playoff-series/carousel/' + season + '/', function(err, data) {
+  feed.bracket(season, function(err, data) {
     if (err) console.log(err.message);
     showGame(err ? null : data);
   });
@@ -287,12 +267,12 @@ function update() {
     showTeam(choice, standings);
   }
 
-  getJSON(API + '/standings/now', function(err, data) {
+  feed.standings(function(err, data) {
     if (err) console.log(err.message); else standings = data;
     done();
   });
   followed.forEach(function(team) {
-    getJSON(API + '/club-schedule-season/' + team + '/now', function(err, data) {
+    feed.schedule(team, function(err, data) {
       if (err) console.log(err.message); else schedules[team] = data;
       done();
     });

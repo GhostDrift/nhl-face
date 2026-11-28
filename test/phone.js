@@ -6,6 +6,7 @@
 var Module = require('module');
 var path = require('path');
 var keys = require('message_keys');
+var memoryFeed = require('./memory-feed');
 
 // The phone's clock, for which day it is.
 process.env.TZ = 'America/Los_Angeles';
@@ -24,60 +25,20 @@ Object.keys(keys).forEach(function(name) { NAMES[keys[name]] = name; });
 var API = 'https://api-web.nhle.com/v1';
 var MIN = 60 * 1000;
 
-// A game on both the season schedule and the daily scoreboard. Tests change its fields
-// as it's played. Fields in schedule override what the season schedule shows, since it
-// lags the scoreboard.
-function nhlGame(opts) {
-  var start = new Date(opts.start);
-  var g = {
-    id: opts.id,
-    season: 20262027,
-    gameType: 2,
-    gameDate: start.toLocaleDateString('en-CA'),
-    startTimeUTC: start.toISOString(),
-    gameState: 'FUT',
-    gameScheduleState: 'OK',
-    awayTeam: { abbrev: opts.away, score: 0, sog: 0 },
-    homeTeam: { abbrev: opts.home, score: 0, sog: 0 },
-    goals: [],
-    schedule: {}
-  };
-  for (var k in opts) if (k !== 'start' && k !== 'away' && k !== 'home') g[k] = opts[k];
-  return g;
-}
-
-function copy(x) { return JSON.parse(JSON.stringify(x)); }
-
-function scheduleView(g) {
-  var s = copy(g);
-  delete s.schedule;
-  for (var k in g.schedule) s[k] = g.schedule[k];
-  return s;
-}
-
+// The NHL feed each web request asks for, from the in-memory feeds, or null.
 function feedFor(nhl, url) {
-  var m;
-  if (url === API + '/standings/now') return nhl.standings;
-  if ((m = url.match(/\/club-schedule-season\/(\w+)\/now$/))) {
-    var team = m[1];
-    return { games: nhl.games.filter(function(g) {
-      return g.awayTeam.abbrev === team || g.homeTeam.abbrev === team;
-    }).sort(function(a, b) { return Date.parse(a.startTimeUTC) - Date.parse(b.startTimeUTC); }).map(scheduleView) };
-  }
-  if ((m = url.match(/\/score\/([\d-]+)$/))) {
-    var date = m[1];
-    return { games: nhl.games.filter(function(g) { return g.gameDate === date; }).map(function(g) {
-      var s = copy(g);
-      delete s.schedule;
-      return s;
-    }) };
-  }
+  var view = memoryFeed.views(nhl), m;
+  if (url === API + '/standings/now') return view.standings();
+  if ((m = url.match(/\/club-schedule-season\/(\w+)\/now$/))) return view.schedule(m[1]);
+  if ((m = url.match(/\/score\/([\d-]+)$/))) return view.scoreboard(m[1]);
+  if ((m = url.match(/\/playoff-series\/carousel\/(\d+)\/$/))) return view.bracket(m[1]);
   return null;
 }
 
 // Starts the app's phone code fresh for test t, at now, with storage as the phone's
 // localStorage. Returns the phone:
-//   nhl: the feeds. games, from nhlGame; standings; down, URL parts that fail.
+//   nhl: the feeds, as memory-feed.js keeps them, except that down lists URL parts
+//     that fail.
 //   face: everything the watch has been sent, by message key name.
 //   received: each message the watch got, by name.
 //   storage: the phone's localStorage.
@@ -97,7 +58,7 @@ function startPhone(t, opts) {
     setItem: function(key, value) { data[key] = String(value); },
     removeItem: function(key) { delete data[key]; }
   };
-  var nhl = { games: [], standings: { standings: [] }, down: [] };
+  var nhl = memoryFeed.emptyFeeds();
   var listeners = {};
   var pending = 0;
   var phone = { nhl: nhl, face: {}, received: [], storage: storage, requests: [], pins: {} };
@@ -201,4 +162,4 @@ function startPhone(t, opts) {
   return phone;
 }
 
-module.exports = { startPhone: startPhone, nhlGame: nhlGame };
+module.exports = { startPhone: startPhone, nhlGame: memoryFeed.nhlGame };

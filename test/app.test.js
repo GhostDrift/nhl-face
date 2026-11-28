@@ -231,3 +231,28 @@ test('without its own timeline, pins go to Rebble\'s', async function(t) {
   assert.deepStrictEqual(phone.requests.filter(function(r) { return /timeline-api/.test(r); }),
                          ['PUT https://timeline-api.rebble.io/v1/user/pins/nhl-game-1']);
 });
+
+test('in the playoffs, the series stands in for the stats', async function(t) {
+  var phone = startPhone(t, { now: '2027-04-22T12:00:00-07:00', storage: { team: 'VGK' } });
+  phone.nhl.games.push(
+    nhlGame({ id: 1, start: '2027-04-10T19:00:00-07:00', away: 'VGK', home: 'SJS', gameState: 'OFF' }),
+    nhlGame({ id: 2, start: '2027-04-22T19:00:00-07:00', away: 'SJS', home: 'VGK', gameType: 3,
+              seriesStatus: { gameNumberOfSeries: 3 } }));
+  phone.nhl.bracket = { rounds: [{ series: [{ roundNumber: 1, neededToWin: 4,
+    topSeed: { abbrev: 'VGK', wins: 2 }, bottomSeed: { abbrev: 'SJS', wins: 0 } }] }] };
+  await phone.ready();
+  assert.strictEqual(phone.face.RecordLabel, 'ROUND 1');
+  assert.strictEqual(phone.face.Record, 'LEAD 2-0');
+  assert.strictEqual(phone.face.Points, '3');
+  assert.strictEqual(phone.face.GameOpp, 'SJS');
+});
+
+test('a failed standings fetch still shows the game, leaving the stats as they were', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-27T12:00:00-08:00', storage: { team: 'VGK' } });
+  phone.nhl.games.push(nhlGame({ id: 1, start: '2026-11-27T19:00:00-08:00', away: 'VGK', home: 'SJS' }));
+  phone.nhl.down.push('/standings/');
+  await phone.ready();
+  assert.strictEqual(phone.face.GameState, 1);
+  assert.strictEqual(phone.face.GameOpp, 'SJS');
+  assert.strictEqual(phone.face.Record, undefined);
+});
