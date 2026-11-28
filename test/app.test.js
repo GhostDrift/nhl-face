@@ -1,0 +1,207 @@
+// The phone code end to end, through the fake phone and watch in phone.js: what the
+// face shows and buzzes for as games are played.
+
+var test = require('node:test');
+var assert = require('node:assert');
+var startPhone = require('./phone').startPhone;
+var nhlGame = require('./phone').nhlGame;
+
+var WHITE = 0xFFFFFF;
+// The away look puts white where the main color goes.
+function awayColors(face) { return face.ColorPrimary === WHITE; }
+
+// Puts game g in period, with the clock running or in intermission.
+function play(g, period, intermission) {
+  g.gameState = 'LIVE';
+  g.periodDescriptor = { number: period, periodType: 'REG', maxRegulationPeriods: 3 };
+  g.clock = intermission ? { timeRemaining: '18:00', secondsRemaining: 1080, inIntermission: true }
+                         : { timeRemaining: '12:00', secondsRemaining: 720, inIntermission: false };
+}
+
+function finish(g) {
+  g.gameState = 'OFF';
+  g.clock = null;
+  g.gameOutcome = { lastPeriodType: 'REG' };
+}
+
+// The team's goal that brings the score to away-home.
+function goal(g, team, scorer) {
+  if (g.awayTeam.abbrev === team) g.awayTeam.score++; else g.homeTeam.score++;
+  g.goals.push({ teamAbbrev: { default: team }, name: { default: scorer }, assists: [],
+                 periodDescriptor: g.periodDescriptor, timeInPeriod: '08:00', strength: 'ev',
+                 awayScore: g.awayTeam.score, homeScore: g.homeTeam.score });
+}
+
+test('the next game: opponent, where, and the team record', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-26T12:00:00-08:00', storage: { team: 'VGK' } });
+  phone.nhl.games.push(nhlGame({ id: 1, start: '2026-11-27T19:00:00-08:00', away: 'VGK', home: 'SJS' }));
+  phone.nhl.standings = { standings: [{ teamAbbrev: { default: 'VGK' }, wins: 14, losses: 6, otLosses: 3, points: 31,
+                                        divisionName: 'Pacific', divisionSequence: 2, leagueSequence: 5 }] };
+  await phone.ready();
+  assert.strictEqual(phone.face.TeamAbbrev, 'VGK');
+  assert.strictEqual(phone.face.GameState, 1);
+  assert.strictEqual(phone.face.GameOpp, 'SJS');
+  assert.strictEqual(phone.face.GameHome, 0);
+  assert.strictEqual(phone.face.Record, '14-6-3');
+  assert.strictEqual(phone.face.DivRank, '2nd');
+  assert.strictEqual(phone.face.RefreshMins, 30);
+  assert.ok(!awayColors(phone.face), 'home colors the day before an away game');
+});
+
+test('away colors on the day of an away game, unless turned off', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-27T12:00:00-08:00', storage: { team: 'VGK' } });
+  phone.nhl.games.push(nhlGame({ id: 1, start: '2026-11-27T19:00:00-08:00', away: 'VGK', home: 'SJS' }));
+  await phone.ready();
+  assert.ok(awayColors(phone.face));
+  await phone.settings({ ConfigTeam: 'VGK', ConfigAwayColors: false });
+  assert.ok(!awayColors(phone.face));
+});
+
+test('a failed schedule fetch in an intermission keeps the away colors', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-27T19:45:00-08:00', storage: { team: 'VGK', team2: 'LAK' } });
+  var vgk = nhlGame({ id: 1, start: '2026-11-27T19:00:00-08:00', away: 'VGK', home: 'SJS' });
+  var lak = nhlGame({ id: 2, start: '2026-11-27T19:00:00-08:00', away: 'EDM', home: 'LAK' });
+  play(vgk, 1, true);
+  play(lak, 1, true);
+  phone.nhl.games.push(vgk, lak);
+  await phone.ready();
+  assert.strictEqual(phone.face.TeamAbbrev, 'VGK');
+  assert.ok(awayColors(phone.face));
+  phone.nhl.down.push('/club-schedule-season/LAK/');
+  await phone.wait(6);
+  assert.strictEqual(phone.face.TeamAbbrev, 'VGK');
+  assert.ok(awayColors(phone.face), 'still the away colors after the failed fetch');
+});
+
+test('two games at once: each final in turn, and the last to end stays up', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-27T19:05:00-08:00', storage: { team: 'VGK', team2: 'LAK' } });
+  var vgk = nhlGame({ id: 1, start: '2026-11-27T19:00:00-08:00', away: 'VGK', home: 'SJS' });
+  var lak = nhlGame({ id: 2, start: '2026-11-27T19:00:00-08:00', away: 'EDM', home: 'LAK' });
+  play(vgk, 1);
+  play(lak, 1);
+  phone.nhl.games.push(vgk, lak);
+  await phone.ready();
+  assert.strictEqual(phone.face.TeamAbbrev, 'VGK', 'team 1 wins a shared puck drop');
+
+  await phone.wait(140);
+  finish(vgk);
+  await phone.wait(1);
+  assert.strictEqual(phone.face.TeamAbbrev, 'VGK');
+  assert.strictEqual(phone.face.GameLine1, 'FINAL');
+
+  await phone.wait(3);
+  assert.strictEqual(phone.face.TeamAbbrev, 'LAK', 'on to the game still going');
+  assert.strictEqual(phone.face.GameState, 2);
+
+  await phone.wait(20);
+  finish(lak);
+  await phone.wait(1);
+  assert.strictEqual(phone.face.TeamAbbrev, 'LAK');
+  assert.strictEqual(phone.face.GameLine1, 'FINAL');
+
+  await phone.wait(60);
+  assert.strictEqual(phone.face.TeamAbbrev, 'LAK', 'the last final stays up after its hold');
+  assert.strictEqual(phone.face.GameLine1, 'FINAL');
+});
+
+test('of two live games, the one that started first is shown', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-27T19:40:00-08:00', storage: { team: 'VGK', team2: 'LAK' } });
+  var vgk = nhlGame({ id: 1, start: '2026-11-27T19:30:00-08:00', away: 'VGK', home: 'SJS' });
+  var lak = nhlGame({ id: 2, start: '2026-11-27T19:00:00-08:00', away: 'EDM', home: 'LAK' });
+  play(vgk, 1);
+  play(lak, 1);
+  phone.nhl.games.push(vgk, lak);
+  await phone.ready();
+  assert.strictEqual(phone.face.TeamAbbrev, 'LAK');
+});
+
+test('a live game beats another team\'s recent final', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-27T21:00:00-08:00', storage: { team: 'VGK', team2: 'LAK' } });
+  var vgk = nhlGame({ id: 1, start: '2026-11-27T16:00:00-08:00', away: 'VGK', home: 'SJS' });
+  var lak = nhlGame({ id: 2, start: '2026-11-27T19:30:00-08:00', away: 'EDM', home: 'LAK' });
+  finish(vgk);
+  play(lak, 2);
+  phone.nhl.games.push(vgk, lak);
+  await phone.ready();
+  assert.strictEqual(phone.face.TeamAbbrev, 'LAK');
+});
+
+test('puck drop shows from the scoreboard before the schedule has it', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-27T18:50:00-08:00', storage: { team: 'VGK' } });
+  var vgk = nhlGame({ id: 1, start: '2026-11-27T19:00:00-08:00', away: 'VGK', home: 'SJS' });
+  phone.nhl.games.push(vgk);
+  await phone.ready();
+  assert.strictEqual(phone.face.GameState, 1);
+  assert.strictEqual(phone.face.RefreshMins, 5);
+  await phone.wait(10);
+  play(vgk, 1);
+  vgk.schedule = { gameState: 'FUT' };
+  await phone.wait(1);
+  assert.strictEqual(phone.face.GameState, 2);
+  assert.strictEqual(phone.face.GameLine1, 'LIVE  1st 12:00');
+});
+
+test('a goal buzzes and shows its banner; the other team\'s buzzes when asked to', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-27T19:20:00-08:00',
+                              storage: { team: 'VGK', goalVibe: 'both', goalAlert: 'banner' } });
+  var vgk = nhlGame({ id: 1, start: '2026-11-27T19:00:00-08:00', away: 'VGK', home: 'SJS' });
+  play(vgk, 1);
+  phone.nhl.games.push(vgk);
+  await phone.ready();
+  assert.strictEqual(phone.buzzes().length, 0, 'joining mid-game doesn\'t buzz');
+
+  goal(vgk, 'VGK', 'J. Eichel');
+  await phone.wait(1);
+  var mine = phone.buzzes()[0];
+  assert.strictEqual(mine.GoalScored, 1);
+  assert.strictEqual(mine.GoalScorer, 'J. Eichel');
+  assert.strictEqual(mine.GoalScore, 'VGK 1  @  SJS 0');
+  assert.strictEqual(phone.face.GameLine2, 'VGK 1  @  SJS 0');
+
+  await phone.wait(2);
+  goal(vgk, 'SJS', 'M. Celebrini');
+  await phone.wait(1);
+  assert.strictEqual(phone.buzzes()[1].GoalScored, 2);
+});
+
+test('period and final buzzes, when turned on', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-27T19:20:00-08:00',
+                              storage: { team: 'VGK', vibeOnPeriod: '1', vibeOnFinal: '1' } });
+  var vgk = nhlGame({ id: 1, start: '2026-11-27T19:00:00-08:00', away: 'VGK', home: 'SJS' });
+  play(vgk, 1);
+  phone.nhl.games.push(vgk);
+  await phone.ready();
+  play(vgk, 1, true);
+  await phone.wait(1);
+  assert.deepStrictEqual(phone.buzzes().map(function(m) { return m.GameBuzz; }), [1]);
+  assert.strictEqual(phone.face.GameLine1, 'LIVE  1st INT');
+  play(vgk, 3);
+  await phone.wait(20);
+  finish(vgk);
+  await phone.wait(1);
+  var buzzes = phone.buzzes().map(function(m) { return m.GameBuzz; });
+  assert.strictEqual(buzzes[buzzes.length - 1], 2);
+  assert.strictEqual(phone.face.GameLine1, 'FINAL');
+});
+
+test('a final stays up 6 hours from puck drop, then the next game', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-27T22:00:00-08:00', storage: { team: 'VGK' } });
+  var vgk = nhlGame({ id: 1, start: '2026-11-27T19:00:00-08:00', away: 'VGK', home: 'SJS' });
+  finish(vgk);
+  phone.nhl.games.push(vgk, nhlGame({ id: 2, start: '2026-11-29T19:00:00-08:00', away: 'COL', home: 'VGK' }));
+  await phone.ready();
+  assert.strictEqual(phone.face.GameLine1, 'FINAL');
+  await phone.wait(185);
+  assert.strictEqual(phone.face.GameState, 1);
+  assert.strictEqual(phone.face.GameOpp, 'COL');
+  assert.strictEqual(phone.face.GameHome, 1);
+});
+
+test('picking a new team on the settings page shows it', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-27T12:00:00-08:00', storage: { team: 'VGK' } });
+  await phone.ready();
+  assert.strictEqual(phone.face.TeamName, 'GOLDEN KNIGHTS');
+  await phone.settings({ ConfigTeam: 'LAK', ConfigAwayColors: true });
+  assert.strictEqual(phone.face.TeamAbbrev, 'LAK');
+  assert.strictEqual(phone.face.TeamName, 'KINGS');
+});
