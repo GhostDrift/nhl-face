@@ -254,5 +254,5 @@ test('a failed standings fetch still shows the game, leaving the stats as they w
   await phone.ready();
   assert.strictEqual(phone.face.GameState, 1);
   assert.strictEqual(phone.face.GameOpp, 'SJS');
-  assert.strictEqual(phone.face.Record, undefined);
+  assert.strictEqual(phone.face.Record, '', 'still a new watch\'s empty record');
 });

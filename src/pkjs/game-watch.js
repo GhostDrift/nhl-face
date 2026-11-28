@@ -30,10 +30,7 @@ var gameFields = require('./face-message').gameFields;
 var findGame = require('./nhl-feed').findGame;
 var shownGame = schedule.shownGame, isLive = schedule.isLive, isOver = schedule.isOver, isCalledOff = schedule.isCalledOff;
 
-// What the watch should buzz for, besides goals.
-var BUZZ_PERIOD = 1, BUZZ_FINAL = 2;
-// Which team a goal buzz is for.
-var GOAL_MINE = 1, GOAL_OPP = 2;
+var wire = require('./watch-message');
 // While a game is live, check the scoreboard this often between the regular
 // once-a-minute updates. The NHL feed is cached for about this long, so faster
 // polling would just fetch the same data again.
@@ -47,7 +44,7 @@ var GOAL_BANNER_TRIES = 9;
 
 // Adds what game-events found, from check or bannerFor, to msg for the watch.
 function addEvents(msg, events) {
-  if (events.goal) msg[keys.GoalScored] = events.goal === 'mine' ? GOAL_MINE : GOAL_OPP;
+  if (events.goal) msg[keys.GoalScored] = events.goal === 'mine' ? wire.GOAL_MINE : wire.GOAL_OPP;
   var banner = events.banner;
   if (banner && banner.scorer !== undefined) {
     msg[keys.GoalScorer] = banner.scorer;
@@ -56,7 +53,7 @@ function addEvents(msg, events) {
     msg[keys.GoalBannerSecs] = banner.secs;
   }
   if (banner) msg[keys.GoalScore] = banner.score;
-  if (events.stage) msg[keys.GameBuzz] = events.stage === 'period' ? BUZZ_PERIOD : BUZZ_FINAL;
+  if (events.stage) msg[keys.GameBuzz] = events.stage === 'period' ? wire.BUZZ_PERIOD : wire.BUZZ_FINAL;
 }
 
 // How long until the next scoreboard check: less often through most of an

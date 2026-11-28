@@ -11,7 +11,8 @@ var nextOrDelayed = schedule.nextOrDelayed;
 var periodLabel = gameEvents.periodLabel, scoreLine = gameEvents.scoreLine, ordinal = gameEvents.ordinal;
 
 // What the game bubble shows, as the watch knows it.
-var STATE_NONE = 0, STATE_NEXT = 1, STATE_LIVE = 2, STATE_FINAL = 3;
+var wire = require('./watch-message');
+var STATE_NONE = wire.STATE_NONE, STATE_NEXT = wire.STATE_NEXT, STATE_LIVE = wire.STATE_LIVE, STATE_FINAL = wire.STATE_FINAL;
 // How often to ask again without a schedule to go by.
 var NO_SCHEDULE_MINS = 10;
 
