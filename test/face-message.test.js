@@ -152,3 +152,11 @@ test('gameFields has just the game, not the team or the refresh', function() {
   assert.strictEqual(msg[keys.TeamName], undefined);
   assert.strictEqual(msg[keys.RefreshMins], undefined);
 });
+
+test('a shown game in a state the app doesn\'t know sends no game, so the watch keeps its own', function() {
+  var msg = message({ games: teamGames(f.schedule(game(-2.5, { gameState: 'OVER' })), NOW) });
+  assert.strictEqual(msg[keys.TeamAbbrev], 'BOS');
+  assert.strictEqual(msg[keys.GameState], undefined);
+  assert.strictEqual(msg[keys.GameLine1], undefined);
+  assert.strictEqual(msg[keys.RefreshMins], 1);
+});

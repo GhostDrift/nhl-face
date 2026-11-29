@@ -22,6 +22,17 @@ function isOver(game) {
   return game.gameState === 'FINAL' || game.gameState === 'OFF';
 }
 
+// Whether a game, from the schedule or the scoreboard, hasn't started.
+function isBefore(game) {
+  return game.gameState === 'FUT' || game.gameState === 'PRE';
+}
+
+// Whether the app knows what a game's state means. The NHL's feed has others, such as
+// for a moment at the final horn, and the face stays as it was through them.
+function isKnown(game) {
+  return isBefore(game) || isLive(game) || isOver(game);
+}
+
 function isCalledOff(game) {
   return CALLED_OFF.indexOf(game.gameScheduleState) >= 0;
 }
@@ -32,10 +43,12 @@ function isCalledOff(game) {
 //   suspended: suspended within 6 hours of its puck drop.
 //   recentFinal: finished within 6 hours of its puck drop.
 //   delayed: past its scheduled puck drop within the last 6 hours, but not started.
+//   unknown: past its puck drop within the last 6 hours, in a state the app doesn't
+//     know.
 //   next: the first game whose scheduled puck drop is still ahead.
 // Postponed and cancelled games are never any of these.
 function teamGames(schedule, now) {
-  var games = { live: null, suspended: null, recentFinal: null, delayed: null, next: null };
+  var games = { live: null, suspended: null, recentFinal: null, delayed: null, unknown: null, next: null };
   schedule.games.forEach(function(g) {
     var start = startOf(g);
     var recent = now - start < FINAL_WINDOW_MS;
@@ -49,6 +62,8 @@ function teamGames(schedule, now) {
       if (recent) games.recentFinal = g;
     } else if (start > now) {
       if (!games.next) games.next = g;
+    } else if (recent && !isKnown(g)) {
+      games.unknown = g;
     } else if (recent && !games.delayed) {
       games.delayed = g;
     }
@@ -66,7 +81,8 @@ function nextOrDelayed(games) {
 // for none, and scoreboard, the daily scoreboard's entry for its live or about-to-start
 // game, if fetched. The scoreboard is ahead of the schedule, so when it shows the game
 // live or over, that's what's shown. Returns { kind, game, scoreboard }:
-//   kind: 'live', 'suspended', 'final', 'upcoming' (the delayed or next game), or
+//   kind: 'live', 'suspended', 'final', 'upcoming' (the delayed or next game),
+//     'unknown' (in a state the app doesn't know, on the scoreboard or the schedule), or
 //     'none'.
 //   game: the game, from the scoreboard when it has it, else the schedule. Null for
 //     'none'.
@@ -76,6 +92,8 @@ function shownGame(games, scoreboard) {
   var board = scoreboard && !isCalledOff(scoreboard) ? scoreboard : null;
   if (board && isLive(board)) return { kind: 'live', game: board, scoreboard: board };
   if (board && isOver(board)) return { kind: 'final', game: board, scoreboard: board };
+  if (board && !isKnown(board)) return { kind: 'unknown', game: board, scoreboard: null };
+  if (games && games.unknown) return { kind: 'unknown', game: games.unknown, scoreboard: null };
   if (games && games.live) return { kind: 'live', game: board || games.live, scoreboard: board };
   if (games && games.suspended) return { kind: 'suspended', game: games.suspended, scoreboard: null };
   if (games && games.recentFinal) return { kind: 'final', game: games.recentFinal, scoreboard: null };
@@ -115,5 +133,6 @@ module.exports = {
   getPlayoffSeasonId: getPlayoffSeasonId,
   isLive: isLive,
   isOver: isOver,
+  isKnown: isKnown,
   isCalledOff: isCalledOff
 };

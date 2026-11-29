@@ -129,3 +129,13 @@ test('a missing schedule doesn\'t carry the away colors to another team or day',
   assert.strictEqual(unfollowed.team, 'LAK', 'team 1 once the shown team is unfollowed');
   assert.strictEqual(unfollowed.away, false);
 });
+
+test('a followed team\'s game in a state the app doesn\'t know keeps the shown team, and is watched', function() {
+  var s = setup();
+  var over = game(-2.5, { gameState: 'OVER' });
+  var schedules = { BOS: plays('BOS', game(-1, { gameState: 'LIVE' })), TOR: plays('TOR', over) };
+  s.shown.choose(['TOR', 'BOS'], { BOS: schedules.BOS, TOR: plays('TOR', game(-2.5, { gameState: 'LIVE', id: over.id })) }, NOW);
+  var choice = s.shown.choose(['TOR', 'BOS'], schedules, NOW);
+  assert.strictEqual(choice.team, 'TOR', 'not moved to the live game');
+  assert.strictEqual(choice.pollGame.id, over.id);
+});

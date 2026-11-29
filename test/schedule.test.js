@@ -13,7 +13,7 @@ function pick(games) {
 test('a game later today is the next game', function() {
   var later = game(2), after = game(26);
   var games = s.teamGames(f.schedule(later, after), NOW);
-  assert.deepStrictEqual(pick(games), { live: null, suspended: null, recentFinal: null, delayed: null, next: later.id });
+  assert.deepStrictEqual(pick(games), { live: null, suspended: null, recentFinal: null, delayed: null, unknown: null, next: later.id });
 });
 
 test('a game being played is the live game', function() {
@@ -48,7 +48,7 @@ test('a postponed game is skipped for the game after it', function() {
 test('a cancelled game is never shown', function() {
   var cncl = game(-1, { gameState: 'OFF', gameScheduleState: 'CNCL' });
   assert.deepStrictEqual(pick(s.teamGames(f.schedule(cncl), NOW)),
-                         { live: null, suspended: null, recentFinal: null, delayed: null, next: null });
+                         { live: null, suspended: null, recentFinal: null, delayed: null, unknown: null, next: null });
 });
 
 test('a suspended game is the suspended game, not a final, until 6 hours after puck drop', function() {
@@ -113,4 +113,21 @@ test('a scoreboard that isn\'t live or over leaves the schedule\'s pick', functi
   assert.deepStrictEqual(shown(f.schedule(live), lagging), { kind: 'live', id: live.id, scoreboard: true });
   var suspended = { id: live.id, gameState: 'OFF', gameScheduleState: 'SUSP', awayTeam: live.awayTeam, homeTeam: live.homeTeam };
   assert.deepStrictEqual(shown(null, suspended), { kind: 'none', id: null, scoreboard: false });
+});
+
+test('a started game in a state the app doesn\'t know is unknown, not delayed', function() {
+  var over = game(-2.5, { gameState: 'OVER' });
+  var games = s.teamGames(f.schedule(over, game(26)), NOW);
+  assert.strictEqual(games.unknown.id, over.id);
+  assert.strictEqual(games.delayed, null);
+  assert.strictEqual(s.teamGames(f.schedule(game(-0.2, { gameState: 'PRE' })), NOW).unknown, null);
+});
+
+test('the shown game is unknown while the scoreboard, or the schedule, has a state the app doesn\'t know', function() {
+  var live = game(-2.5, { gameState: 'LIVE' });
+  var board = { id: live.id, gameState: 'OVER', awayTeam: live.awayTeam, homeTeam: live.homeTeam };
+  assert.strictEqual(shown(f.schedule(live), board).kind, 'unknown');
+  assert.strictEqual(shown(f.schedule(game(-2.5, { gameState: 'OVER' }))).kind, 'unknown');
+  var final = { id: live.id, gameState: 'FINAL', awayTeam: live.awayTeam, homeTeam: live.homeTeam };
+  assert.strictEqual(shown(f.schedule(game(-2.5, { gameState: 'OVER' })), final).kind, 'final');
 });

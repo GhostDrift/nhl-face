@@ -327,3 +327,39 @@ test('in the playoffs, a failed bracket fetch keeps the series stats', async fun
   assert.strictEqual(phone.face.RecordLabel, 'ROUND 1');
   assert.strictEqual(phone.face.Record, 'LEAD 2-0');
 });
+
+test('a game state the app doesn\'t know leaves the face as it was', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-28T15:30:00-08:00', storage: { team: 'VGK' } });
+  var g = nhlGame({ id: 1, start: '2026-11-28T13:00:00-08:00', away: 'MTL', home: 'VGK' });
+  play(g, 3);
+  phone.nhl.games.push(g, nhlGame({ id: 2, start: '2026-11-30T19:00:00-08:00', away: 'VGK', home: 'SEA' }));
+  await phone.ready();
+  assert.strictEqual(phone.face.GameLine1, 'LIVE  3rd 12:00');
+  g.gameState = 'OVER';
+  await phone.wait(3);
+  assert.strictEqual(phone.face.GameState, 2, 'not the next game');
+  assert.strictEqual(phone.face.GameLine1, 'LIVE  3rd 12:00');
+  finish(g);
+  await phone.wait(1);
+  assert.strictEqual(phone.face.GameLine1, 'FINAL');
+});
+
+test('while the shown game\'s state is unknown, the face doesn\'t move to another team', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-28T15:30:00-08:00', storage: { team: 'VGK', team2: 'LAK' } });
+  var vgk = nhlGame({ id: 1, start: '2026-11-28T13:00:00-08:00', away: 'MTL', home: 'VGK' });
+  var lak = nhlGame({ id: 2, start: '2026-11-28T14:00:00-08:00', away: 'ANA', home: 'LAK' });
+  play(vgk, 3);
+  play(lak, 2);
+  phone.nhl.games.push(vgk, lak);
+  await phone.ready();
+  assert.strictEqual(phone.face.TeamAbbrev, 'VGK');
+  vgk.gameState = 'OVER';
+  await phone.wait(5);
+  assert.strictEqual(phone.face.TeamAbbrev, 'VGK');
+  assert.strictEqual(phone.face.GameLine1, 'LIVE  3rd 12:00');
+  finish(vgk);
+  await phone.wait(1);
+  assert.strictEqual(phone.face.GameLine1, 'FINAL');
+  await phone.wait(3);
+  assert.strictEqual(phone.face.TeamAbbrev, 'LAK', 'on to the Kings once the final hold ends');
+});

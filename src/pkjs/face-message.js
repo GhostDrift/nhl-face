@@ -24,9 +24,11 @@ function teamScheme(team, settings) {
   return picked || info;
 }
 
-// The game bubble's fields for team's shown game, from schedule.shownGame.
+// The game bubble's fields for team's shown game, from schedule.shownGame. None for a
+// game in a state the app doesn't know, so the watch keeps the game as it was.
 function buildGameFields(team, shown, settings) {
   var msg = {};
+  if (shown.kind === 'unknown') return msg;
   var g = shown.game;
   if (shown.kind === 'live') {
     var status = periodLabel(g.periodDescriptor);
@@ -64,9 +66,10 @@ function buildGameFields(team, shown, settings) {
 }
 
 // How soon the watch should ask again for a shown game, from schedule.shownGame: every
-// minute while it's live, every 5 in an intermission or the hour before puck drop,
-// else every 30.
+// minute while it's live or in a state the app doesn't know, every 5 in an
+// intermission or the hour before puck drop, else every 30.
 function refreshMinutes(shown, now) {
+  if (shown.kind === 'unknown') return 1;
   if (shown.kind === 'live') {
     var clock = shown.scoreboard && shown.scoreboard.clock;
     return clock && clock.inIntermission ? 5 : 1;

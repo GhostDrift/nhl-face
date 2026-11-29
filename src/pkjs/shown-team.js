@@ -69,11 +69,16 @@ function createShownTeam(deps) {
     return !!saved && saved.team === team && saved.day === day && saved.away;
   }
 
-  // Picks from entries, in the user's team order. The game in its final hold comes
-  // first. Then a live game, the one that started first so an overlapping game waits
-  // its turn. Then a game about to start, then the last final, else the final that
-  // started last. Then the delayed or next game. With nothing at all to show, team 1.
+  // Picks from entries, in the user's team order. While any followed team's game is in
+  // a state the app doesn't know, the team already shown, so the face stays as it was.
+  // Else the game in its final hold comes first. Then a live game, the one that
+  // started first so an overlapping game waits its turn. Then a game about to start,
+  // then the last final, else the final that started last. Then the delayed or next
+  // game. With nothing at all to show, team 1.
   function pick(entries, now) {
+    var last = localStorage.getItem('shownTeam');
+    var unknown = entries.some(function(e) { return e.games.unknown; });
+    if (unknown && entries.some(function(e) { return e.team === last; })) return last;
     var hold = load('finalHold');
     var held = hold && now < hold.until ? hold.id : null;
     return (endedWith(entries, held) ||
@@ -95,8 +100,9 @@ function createShownTeam(deps) {
   //   away: whether it plays away today.
   //   others: the other followed teams, each { team, games }, empty when any
   //     schedule is missing.
-  //   pollGame: the game whose scoreboard to watch: live, or about to start. Null
-  //     when there's none, or when any schedule is missing.
+  //   pollGame: the game whose scoreboard to watch: live, in a state the app doesn't
+  //     know, or about to start. Null when there's none, or when any schedule is
+  //     missing.
   function choose(followed, schedules, now) {
     var complete = followed.every(function(team) { return schedules[team]; });
     if (!complete) {
@@ -117,7 +123,7 @@ function createShownTeam(deps) {
       games: games,
       away: awayFor(team, schedules[team], now),
       others: entries.filter(function(e) { return e.team !== team; }),
-      pollGame: games.live || (aboutToStart(upcoming, now) ? upcoming : null)
+      pollGame: games.live || games.unknown || (aboutToStart(upcoming, now) ? upcoming : null)
     };
   }
 

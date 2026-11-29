@@ -36,6 +36,10 @@ _Avoid_: Final pause, grace period
 The recent final seen to end most recently. It stays on the face once no followed team's game is live.
 _Avoid_: Latest result, last game
 
+**Unknown state**:
+A state the NHL's feed gives a started game that the app doesn't know, such as for a moment at the final horn. While any followed team's game is in one, the face stays as it was: the same team, and the same game on it.
+_Avoid_: Bad state, error state
+
 **Called-off game**:
 A postponed, suspended or cancelled game.
 _Avoid_: Stopped game, off game
