@@ -1,3 +1,20 @@
+1.1.0: More teams, shots on goal and timeline pins
+
+• Follow up to three teams. The face shows whichever plays next, and when games overlap, it stays on the first until it ends, then moves to the other.
+• Shots on goal during live games, with a setting to turn them off
+• Timeline pins for each team's next game, replaced by the final score when it ends
+• The goal banner waits until the scorer is known, and shows each goal in turn
+• The last standings and playoff series stay up when a fetch fails
+• Away colors stay right, and the face holds steady, when the NHL's data is briefly unavailable or unexpected
+• The final shown after back-to-back games is the one that ended last
+
+------------------------------------------------------------
+SHORT VERSION (only paste this if the store asks for one)
+
+Follow up to three teams, shots on goal, timeline pins, and a steadier goal banner and face.
+
+============================================================
+
 1.0.0: First release
 
 Hockey-face brings your team to your wrist. Pick from all 32 teams and the face takes on their colors.
