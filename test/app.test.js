@@ -205,3 +205,161 @@ test('picking a new team on the settings page shows it', async function(t) {
   assert.strictEqual(phone.face.TeamAbbrev, 'LAK');
   assert.strictEqual(phone.face.TeamName, 'KINGS');
 });
+
+test('with the Pebble app\'s own timeline, pins go straight to it, not to Rebble', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-27T18:00:00-08:00', storage: { team: 'VGK' }, localPins: true });
+  var vgk = nhlGame({ id: 1, start: '2026-11-27T19:00:00-08:00', away: 'VGK', home: 'SJS' });
+  phone.nhl.games.push(vgk);
+  await phone.ready();
+  assert.deepStrictEqual(Object.keys(phone.pins), ['nhl-game-1']);
+  assert.strictEqual(phone.pins['nhl-game-1'].layout.title, 'VGK @ SJS');
+
+  play(vgk, 3);
+  await phone.wait(60);
+  goal(vgk, 'VGK', 'J. Eichel');
+  finish(vgk);
+  await phone.wait(5);
+  assert.deepStrictEqual(Object.keys(phone.pins), ['nhl-final-1'], 'the final pin replaces the upcoming pin');
+  assert.strictEqual(phone.pins['nhl-final-1'].layout.scoreAway, '1');
+  assert.deepStrictEqual(phone.requests.filter(function(r) { return /timeline-api/.test(r); }), []);
+});
+
+test('without its own timeline, pins go to Rebble\'s', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-27T18:00:00-08:00', storage: { team: 'VGK' }, timelineToken: 'token' });
+  phone.nhl.games.push(nhlGame({ id: 1, start: '2026-11-27T19:00:00-08:00', away: 'VGK', home: 'SJS' }));
+  await phone.ready();
+  assert.deepStrictEqual(phone.requests.filter(function(r) { return /timeline-api/.test(r); }),
+                         ['PUT https://timeline-api.rebble.io/v1/user/pins/nhl-game-1']);
+});
+
+test('in the playoffs, the series stands in for the stats', async function(t) {
+  var phone = startPhone(t, { now: '2027-04-22T12:00:00-07:00', storage: { team: 'VGK' } });
+  phone.nhl.games.push(
+    nhlGame({ id: 1, start: '2027-04-10T19:00:00-07:00', away: 'VGK', home: 'SJS', gameState: 'OFF' }),
+    nhlGame({ id: 2, start: '2027-04-22T19:00:00-07:00', away: 'SJS', home: 'VGK', gameType: 3,
+              seriesStatus: { gameNumberOfSeries: 3 } }));
+  phone.nhl.bracket = { rounds: [{ series: [{ roundNumber: 1, neededToWin: 4,
+    topSeed: { abbrev: 'VGK', wins: 2 }, bottomSeed: { abbrev: 'SJS', wins: 0 } }] }] };
+  await phone.ready();
+  assert.strictEqual(phone.face.RecordLabel, 'ROUND 1');
+  assert.strictEqual(phone.face.Record, 'LEAD 2-0');
+  assert.strictEqual(phone.face.Points, '3');
+  assert.strictEqual(phone.face.GameOpp, 'SJS');
+});
+
+test('a failed standings fetch still shows the game, leaving the stats as they were', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-27T12:00:00-08:00', storage: { team: 'VGK' } });
+  phone.nhl.games.push(nhlGame({ id: 1, start: '2026-11-27T19:00:00-08:00', away: 'VGK', home: 'SJS' }));
+  phone.nhl.down.push('/standings/');
+  await phone.ready();
+  assert.strictEqual(phone.face.GameState, 1);
+  assert.strictEqual(phone.face.GameOpp, 'SJS');
+  assert.strictEqual(phone.face.Record, '', 'still a new watch\'s empty record');
+});
+
+test('two quick goals listed late: the watch shows each scorer in turn, holding the score until then', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-27T19:20:00-08:00',
+                              storage: { team: 'VGK', goalVibe: 'mine', goalAlert: 'banner' } });
+  var vgk = nhlGame({ id: 1, start: '2026-11-27T19:00:00-08:00', away: 'VGK', home: 'SJS' });
+  play(vgk, 1);
+  phone.nhl.games.push(vgk);
+  await phone.ready();
+  vgk.awayTeam.score = 2;
+  await phone.wait(1);
+  assert.strictEqual(phone.face.GameLine2, 'VGK 0  @  SJS 0', 'no sign of the goals yet');
+  assert.strictEqual(phone.buzzes().length, 0);
+  ['J. Eichel', 'M. Stone'].forEach(function(scorer, i) {
+    vgk.goals.push({ teamAbbrev: { default: 'VGK' }, name: { default: scorer }, assists: [],
+                     periodDescriptor: vgk.periodDescriptor, timeInPeriod: '08:00', strength: 'ev',
+                     awayScore: i + 1, homeScore: 0 });
+  });
+  await phone.wait(25 / 60);
+  assert.strictEqual(phone.buzzes().length, 1);
+  assert.strictEqual(phone.face.GoalScorer, 'J. Eichel');
+  assert.strictEqual(phone.face.GameLine2, 'VGK 1  @  SJS 0');
+  await phone.wait(40 / 60);
+  var buzzes = phone.buzzes();
+  assert.strictEqual(buzzes.length, 2);
+  assert.strictEqual(buzzes[1].effects.buzz, 'goal');
+  assert.strictEqual(phone.face.GoalScorer, 'M. Stone');
+  assert.strictEqual(phone.face.GameLine2, 'VGK 2  @  SJS 0');
+});
+
+// Standings rows for teams, as { team: wins }.
+function standingsFor(wins) {
+  return { standings: Object.keys(wins).map(function(team, i) {
+    return { teamAbbrev: { default: team }, wins: wins[team], losses: 5, otLosses: 2, points: wins[team] * 2 + 2,
+             divisionName: 'Pacific', divisionSequence: i + 1, leagueSequence: i + 3 };
+  }) };
+}
+
+test('moving to another team while the standings fetch fails shows that team\'s last known stats', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-27T21:25:00-08:00', storage: { team: 'VGK', team2: 'LAK' } });
+  var vgk = nhlGame({ id: 1, start: '2026-11-27T19:00:00-08:00', away: 'VGK', home: 'SJS' });
+  var lak = nhlGame({ id: 2, start: '2026-11-27T19:30:00-08:00', away: 'EDM', home: 'LAK' });
+  play(vgk, 3);
+  play(lak, 3);
+  phone.nhl.games.push(vgk, lak);
+  phone.nhl.standings = standingsFor({ VGK: 14, LAK: 11 });
+  await phone.ready();
+  assert.strictEqual(phone.face.TeamAbbrev, 'VGK');
+  assert.strictEqual(phone.face.Record, '14-5-2');
+  phone.nhl.down.push('/standings/');
+  finish(vgk);
+  await phone.wait(5);
+  assert.strictEqual(phone.face.TeamAbbrev, 'LAK');
+  assert.strictEqual(phone.face.Record, '11-5-2', 'the Kings\' record, not the Golden Knights\'');
+  assert.strictEqual(phone.face.DivRank, '2nd');
+});
+
+test('in the playoffs, a failed bracket fetch keeps the series stats', async function(t) {
+  var phone = startPhone(t, { now: '2027-04-22T12:00:00-07:00', storage: { team: 'VGK' } });
+  phone.nhl.games.push(
+    nhlGame({ id: 1, start: '2027-04-10T19:00:00-07:00', away: 'VGK', home: 'SJS', gameState: 'OFF' }),
+    nhlGame({ id: 2, start: '2027-04-22T19:00:00-07:00', away: 'SJS', home: 'VGK', gameType: 3,
+              seriesStatus: { gameNumberOfSeries: 3 } }));
+  phone.nhl.bracket = { rounds: [{ series: [{ roundNumber: 1, neededToWin: 4,
+    topSeed: { abbrev: 'VGK', wins: 2 }, bottomSeed: { abbrev: 'SJS', wins: 0 } }] }] };
+  await phone.ready();
+  assert.strictEqual(phone.face.RecordLabel, 'ROUND 1');
+  phone.nhl.down.push('/playoff-series/');
+  await phone.wait(31);
+  assert.strictEqual(phone.face.RecordLabel, 'ROUND 1');
+  assert.strictEqual(phone.face.Record, 'LEAD 2-0');
+});
+
+test('a game state the app doesn\'t know leaves the face as it was', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-28T15:30:00-08:00', storage: { team: 'VGK' } });
+  var g = nhlGame({ id: 1, start: '2026-11-28T13:00:00-08:00', away: 'MTL', home: 'VGK' });
+  play(g, 3);
+  phone.nhl.games.push(g, nhlGame({ id: 2, start: '2026-11-30T19:00:00-08:00', away: 'VGK', home: 'SEA' }));
+  await phone.ready();
+  assert.strictEqual(phone.face.GameLine1, 'LIVE  3rd 12:00');
+  g.gameState = 'OVER';
+  await phone.wait(3);
+  assert.strictEqual(phone.face.GameState, 2, 'not the next game');
+  assert.strictEqual(phone.face.GameLine1, 'LIVE  3rd 12:00');
+  finish(g);
+  await phone.wait(1);
+  assert.strictEqual(phone.face.GameLine1, 'FINAL');
+});
+
+test('while the shown game\'s state is unknown, the face doesn\'t move to another team', async function(t) {
+  var phone = startPhone(t, { now: '2026-11-28T15:30:00-08:00', storage: { team: 'VGK', team2: 'LAK' } });
+  var vgk = nhlGame({ id: 1, start: '2026-11-28T13:00:00-08:00', away: 'MTL', home: 'VGK' });
+  var lak = nhlGame({ id: 2, start: '2026-11-28T14:00:00-08:00', away: 'ANA', home: 'LAK' });
+  play(vgk, 3);
+  play(lak, 2);
+  phone.nhl.games.push(vgk, lak);
+  await phone.ready();
+  assert.strictEqual(phone.face.TeamAbbrev, 'VGK');
+  vgk.gameState = 'OVER';
+  await phone.wait(5);
+  assert.strictEqual(phone.face.TeamAbbrev, 'VGK');
+  assert.strictEqual(phone.face.GameLine1, 'LIVE  3rd 12:00');
+  finish(vgk);
+  await phone.wait(1);
+  assert.strictEqual(phone.face.GameLine1, 'FINAL');
+  await phone.wait(3);
+  assert.strictEqual(phone.face.TeamAbbrev, 'LAK', 'on to the Kings once the final hold ends');
+});

@@ -1,5 +1,7 @@
 #include <pebble.h>
 
+#include "face_data.h"
+
 // Team logos, faded behind the goal banner on color watches. Building with NO_LOGOS
 // defined, as tools/store_build.sh does, leaves them out and the banner is plain.
 #if defined(PBL_COLOR) && !defined(NO_LOGOS)
@@ -9,43 +11,6 @@
 
 #define PERSIST_KEY_DATA 1
 #define PERSIST_KEY_VIBE 2
-#define DATA_VERSION 8
-
-enum { STATE_NONE = 0, STATE_NEXT = 1, STATE_LIVE = 2, STATE_FINAL = 3 };
-enum { BUZZ_PERIOD = 1, BUZZ_FINAL = 2 };
-enum { GOAL_MINE = 1, GOAL_OPP = 2 };
-
-// Everything the phone sends us; persisted so the face draws instantly on launch.
-typedef struct {
-  uint8_t version;
-  char team_name[20];
-  char team_abbrev[4];
-  int32_t primary;
-  int32_t secondary;
-  int32_t tertiary;
-  int32_t text;
-  int32_t text2;
-  int32_t label;
-  // The stat bubbles: labels and values.
-  char record_label[12];
-  char record[16];
-  char points_label[8];
-  char points[6];
-  char div_name[10];
-  char div_rank[8];
-  char league_label[8];
-  char league_rank[8];
-  int32_t game_state;
-  int32_t game_start;
-  char opp[6];
-  int32_t home;
-  char line1[24];
-  char line2[32];
-  // Shots on goal during a live game.
-  char away_shots[4];
-  char home_shots[4];
-  int32_t refresh_mins;
-} FaceData;
 
 static Window *s_window;
 static Layer *s_canvas;
@@ -59,15 +24,9 @@ static bool s_vibe_on_disconnect;
 static char s_next1_buf[24];
 static char s_next2_buf[32];
 
-// How long the goal banner covers the NHL block, unless the phone says otherwise.
-#define GOAL_BANNER_SECS 30
-
 // The team's latest goal, shown in a banner over the NHL block while s_banner_timer runs.
 static AppTimer *s_banner_timer;
-static char s_goal_scorer[32];
-static char s_goal_assists[64];
-static char s_goal_time[24];
-static char s_goal_score[24];
+static GoalBanner s_banner;
 // The team's logo, shown faintly behind the goal banner. Color watches only.
 static GBitmap *s_logo;
 #ifdef PREVIEW
@@ -100,18 +59,7 @@ static void prv_load_data(void) {
   if (persist_exists(PERSIST_KEY_DATA)) {
     persist_read_data(PERSIST_KEY_DATA, &s_data, sizeof(s_data));
   }
-  if (s_data.version != DATA_VERSION) {
-    memset(&s_data, 0, sizeof(s_data));
-    s_data.version = DATA_VERSION;
-    s_data.primary = 0x000000;
-    s_data.secondary = 0xFFFFFF;
-    s_data.tertiary = 0x000000;
-    strncpy(s_data.team_name, "NHL", sizeof(s_data.team_name));
-    s_data.text = 0xFFFFFF;
-    s_data.text2 = 0x000000;
-    s_data.label = 0x000000;
-    strncpy(s_data.line1, "LOADING...", sizeof(s_data.line1));
-  }
+  if (s_data.version != DATA_VERSION) face_data_reset(&s_data);
 }
 
 // Formats an upcoming game, e.g. "NEXT  vs CHI" / "TODAY 7:00 PM".
@@ -315,10 +263,10 @@ typedef struct {
 static void prv_draw_goal_banner(GContext *ctx, GRect rect, bool big, GColor fg) {
   const BannerLine lines[] = {
     { "GOAL!", big ? FONT_KEY_GOTHIC_28_BOLD : FONT_KEY_GOTHIC_24_BOLD, 1, big ? 28 : 24 },
-    { s_goal_scorer, big ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD, 1, big ? 24 : 18 },
-    { s_goal_assists, big ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_14_BOLD, 2, big ? 18 : 14 },
-    { s_goal_time, big ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_14_BOLD, 1, big ? 18 : 14 },
-    { s_goal_score, big ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD, 1, big ? 24 : 18 },
+    { s_banner.scorer, big ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD, 1, big ? 24 : 18 },
+    { s_banner.assists, big ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_14_BOLD, 2, big ? 18 : 14 },
+    { s_banner.time, big ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_14_BOLD, 1, big ? 18 : 14 },
+    { s_banner.score, big ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD, 1, big ? 24 : 18 },
   };
   const int n = ARRAY_LENGTH(lines);
   int heights[ARRAY_LENGTH(lines)];
@@ -526,15 +474,17 @@ static void prv_bt_handler(bool connected) {
   layer_mark_dirty(s_canvas);
 }
 
-static void prv_copy_string(char *dest, size_t size, Tuple *t) {
-  if (t) {
-    strncpy(dest, t->value->cstring, size - 1);
-    dest[size - 1] = '\0';
-  }
+// The phone's message, read for face_data_merge.
+static bool prv_get_int(void *context, uint32_t key, int32_t *value) {
+  Tuple *t = dict_find((DictionaryIterator *)context, key);
+  if (!t) return false;
+  *value = t->value->int32;
+  return true;
 }
 
-static void prv_copy_int(int32_t *dest, Tuple *t) {
-  if (t) *dest = t->value->int32;
+static const char *prv_get_string(void *context, uint32_t key) {
+  Tuple *t = dict_find((DictionaryIterator *)context, key);
+  return t ? t->value->cstring : NULL;
 }
 
 static void prv_banner_timeout(void *context) {
@@ -542,25 +492,34 @@ static void prv_banner_timeout(void *context) {
   layer_mark_dirty(s_canvas);
 }
 
-// Shows the goal banner if the phone sent one, restarting its timer. A score
-// sent on its own updates the banner already up.
-static void prv_show_goal_banner(DictionaryIterator *iter) {
-  Tuple *scorer = dict_find(iter, MESSAGE_KEY_GoalScorer);
-  if (!scorer) {
-    if (s_banner_timer) prv_copy_string(s_goal_score, sizeof(s_goal_score), dict_find(iter, MESSAGE_KEY_GoalScore));
-    return;
-  }
-  prv_copy_string(s_goal_scorer, sizeof(s_goal_scorer), scorer);
-  prv_copy_string(s_goal_assists, sizeof(s_goal_assists), dict_find(iter, MESSAGE_KEY_GoalAssists));
-  prv_copy_string(s_goal_time, sizeof(s_goal_time), dict_find(iter, MESSAGE_KEY_GoalTime));
-  prv_copy_string(s_goal_score, sizeof(s_goal_score), dict_find(iter, MESSAGE_KEY_GoalScore));
-  int32_t secs = GOAL_BANNER_SECS;
-  prv_copy_int(&secs, dict_find(iter, MESSAGE_KEY_GoalBannerSecs));
-  const uint32_t ms = (secs > 0 ? secs : GOAL_BANNER_SECS) * 1000;
+// Shows the goal banner for secs, restarting its timer if it's up.
+static void prv_show_goal_banner(int32_t secs) {
+  const uint32_t ms = secs * 1000;
   if (!s_banner_timer || !app_timer_reschedule(s_banner_timer, ms)) {
     s_banner_timer = app_timer_register(ms, prv_banner_timeout, NULL);
   }
   if (!quiet_time_is_active()) light_enable_interaction();
+}
+
+static void prv_buzz(FaceBuzz buzz) {
+  if (buzz == FACE_BUZZ_OPP_GOAL) {
+    vibes_enqueue_custom_pattern((VibePattern) {
+      .durations = OPP_GOAL_VIBE,
+      .num_segments = ARRAY_LENGTH(OPP_GOAL_VIBE),
+    });
+  } else if (buzz == FACE_BUZZ_GOAL) {
+    vibes_enqueue_custom_pattern((VibePattern) {
+      .durations = GOAL_VIBE,
+      .num_segments = ARRAY_LENGTH(GOAL_VIBE),
+    });
+  } else if (buzz == FACE_BUZZ_FINAL) {
+    vibes_enqueue_custom_pattern((VibePattern) {
+      .durations = FINAL_VIBE,
+      .num_segments = ARRAY_LENGTH(FINAL_VIBE),
+    });
+  } else if (buzz == FACE_BUZZ_PERIOD) {
+    vibes_long_pulse();
+  }
 }
 
 #ifdef PREVIEW
@@ -589,74 +548,21 @@ static void prv_inbox_received(DictionaryIterator *iter, void *context) {
   // Only the preview's own messages, not the face's live updates.
   Tuple *label = dict_find(iter, MESSAGE_KEY_PreviewLabel);
   if (!label) return;
-  prv_copy_string(s_preview_label, sizeof(s_preview_label), label);
+  strncpy(s_preview_label, label->value->cstring, sizeof(s_preview_label) - 1);
+  s_preview_label[sizeof(s_preview_label) - 1] = '\0';
 #endif
-  prv_copy_string(s_data.team_name, sizeof(s_data.team_name), dict_find(iter, MESSAGE_KEY_TeamName));
-  Tuple *abbrev = dict_find(iter, MESSAGE_KEY_TeamAbbrev);
-  if (abbrev && strcmp(abbrev->value->cstring, s_data.team_abbrev) != 0) {
+  const FaceMessage msg = { .context = iter, .get_int = prv_get_int, .get_string = prv_get_string };
+  FaceEffects effects = face_data_merge(&s_data, &s_banner, s_banner_timer != NULL, &msg);
+  if (effects.team_changed) {
     // A different team: its logo replaces the old one.
-    prv_copy_string(s_data.team_abbrev, sizeof(s_data.team_abbrev), abbrev);
     prv_unload_logo();
     prv_load_logo();
   }
-  prv_copy_int(&s_data.primary, dict_find(iter, MESSAGE_KEY_ColorPrimary));
-  prv_copy_int(&s_data.secondary, dict_find(iter, MESSAGE_KEY_ColorSecondary));
-  prv_copy_int(&s_data.tertiary, dict_find(iter, MESSAGE_KEY_ColorTertiary));
-  prv_copy_int(&s_data.text, dict_find(iter, MESSAGE_KEY_ColorText));
-  prv_copy_int(&s_data.text2, dict_find(iter, MESSAGE_KEY_ColorText2));
-  prv_copy_int(&s_data.label, dict_find(iter, MESSAGE_KEY_ColorLabel));
-  prv_copy_string(s_data.record_label, sizeof(s_data.record_label), dict_find(iter, MESSAGE_KEY_RecordLabel));
-  prv_copy_string(s_data.points_label, sizeof(s_data.points_label), dict_find(iter, MESSAGE_KEY_PointsLabel));
-  prv_copy_string(s_data.league_label, sizeof(s_data.league_label), dict_find(iter, MESSAGE_KEY_LeagueLabel));
-  prv_copy_string(s_data.record, sizeof(s_data.record), dict_find(iter, MESSAGE_KEY_Record));
-  prv_copy_string(s_data.points, sizeof(s_data.points), dict_find(iter, MESSAGE_KEY_Points));
-  prv_copy_string(s_data.div_name, sizeof(s_data.div_name), dict_find(iter, MESSAGE_KEY_DivName));
-  prv_copy_string(s_data.div_rank, sizeof(s_data.div_rank), dict_find(iter, MESSAGE_KEY_DivRank));
-  prv_copy_string(s_data.league_rank, sizeof(s_data.league_rank), dict_find(iter, MESSAGE_KEY_LeagueRank));
-  prv_copy_int(&s_data.refresh_mins, dict_find(iter, MESSAGE_KEY_RefreshMins));
-  if (!quiet_time_is_active()) {
-    Tuple *buzz = dict_find(iter, MESSAGE_KEY_GameBuzz);
-    Tuple *goal = dict_find(iter, MESSAGE_KEY_GoalScored);
-    if (goal && goal->value->int32 == GOAL_OPP) {
-      vibes_enqueue_custom_pattern((VibePattern) {
-        .durations = OPP_GOAL_VIBE,
-        .num_segments = ARRAY_LENGTH(OPP_GOAL_VIBE),
-      });
-    } else if (goal) {
-      vibes_enqueue_custom_pattern((VibePattern) {
-        .durations = GOAL_VIBE,
-        .num_segments = ARRAY_LENGTH(GOAL_VIBE),
-      });
-    } else if (buzz && buzz->value->int32 == BUZZ_FINAL) {
-      vibes_enqueue_custom_pattern((VibePattern) {
-        .durations = FINAL_VIBE,
-        .num_segments = ARRAY_LENGTH(FINAL_VIBE),
-      });
-    } else if (buzz && buzz->value->int32 == BUZZ_PERIOD) {
-      vibes_long_pulse();
-    }
-  }
-  prv_show_goal_banner(iter);
-  Tuple *vibe = dict_find(iter, MESSAGE_KEY_VibeOnDisconnect);
-  if (vibe) {
-    s_vibe_on_disconnect = vibe->value->int32 != 0;
+  if (!quiet_time_is_active()) prv_buzz(effects.buzz);
+  if (effects.banner_start) prv_show_goal_banner(effects.banner_secs);
+  if (effects.vibe_on_disconnect_set) {
+    s_vibe_on_disconnect = effects.vibe_on_disconnect;
     persist_write_bool(PERSIST_KEY_VIBE, s_vibe_on_disconnect);
-  }
-
-  Tuple *state = dict_find(iter, MESSAGE_KEY_GameState);
-  if (state) {
-    s_data.game_state = state->value->int32;
-    s_data.line1[0] = '\0';
-    s_data.line2[0] = '\0';
-    s_data.away_shots[0] = '\0';
-    s_data.home_shots[0] = '\0';
-    prv_copy_int(&s_data.game_start, dict_find(iter, MESSAGE_KEY_GameStart));
-    prv_copy_string(s_data.opp, sizeof(s_data.opp), dict_find(iter, MESSAGE_KEY_GameOpp));
-    prv_copy_int(&s_data.home, dict_find(iter, MESSAGE_KEY_GameHome));
-    prv_copy_string(s_data.line1, sizeof(s_data.line1), dict_find(iter, MESSAGE_KEY_GameLine1));
-    prv_copy_string(s_data.line2, sizeof(s_data.line2), dict_find(iter, MESSAGE_KEY_GameLine2));
-    prv_copy_string(s_data.away_shots, sizeof(s_data.away_shots), dict_find(iter, MESSAGE_KEY_GameAwayShots));
-    prv_copy_string(s_data.home_shots, sizeof(s_data.home_shots), dict_find(iter, MESSAGE_KEY_GameHomeShots));
   }
 
   persist_write_data(PERSIST_KEY_DATA, &s_data, sizeof(s_data));

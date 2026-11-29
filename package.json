@@ -7,7 +7,7 @@
   ],
   "private": true,
   "scripts": {
-    "test": "node --require ./test/setup.js --test \"test/*.test.js\""
+    "test": "sh test/c/run.sh && node --require ./test/setup.js --test \"test/*.test.js\""
   },
   "dependencies": {
     "pebble-clay": "^1.0.4"
@@ -31,6 +31,7 @@
     "ConfigTeam3",
       "ConfigAwayColors",
       "ConfigShowShots",
+      "ConfigPinNext",
       "ConfigClassicANA",
       "ConfigClassicBUF",
       "ConfigClassicCAR",
@@ -454,7 +455,8 @@
         "name": "Internet",
         "parameters": {
           "domains": [
-            "api-web.nhle.com"
+            "api-web.nhle.com",
+            "timeline-api.rebble.io"
           ]
         }
       }

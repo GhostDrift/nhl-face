@@ -1,11 +1,16 @@
 // A pretend phone and watch for running the app's phone code, src/pkjs/index.js, the
 // way it runs for real: the NHL feeds, the clock, localStorage and the watch are all
-// fakes the tests control. The watch keeps what each message sends, as the face does,
-// and asks for an update every RefreshMins minutes.
+// fakes the tests control. Each message to the watch goes through the watch's own C
+// code, src/c/face_data.c, built by test/c/run.sh as build/test-c/fake_watch, and the
+// watch asks for an update every RefreshMins minutes, as it does for real.
 
 var Module = require('module');
 var path = require('path');
+var fs = require('fs');
+var os = require('os');
+var childProcess = require('child_process');
 var keys = require('message_keys');
+var memoryFeed = require('./memory-feed');
 
 // The phone's clock, for which day it is.
 process.env.TZ = 'America/Los_Angeles';
@@ -18,69 +23,35 @@ Module._resolveFilename = function(request) {
   return resolve.apply(this, arguments);
 };
 
+var FAKE_WATCH = path.join(__dirname, '..', 'build', 'test-c', 'fake_watch');
 var NAMES = {};
 Object.keys(keys).forEach(function(name) { NAMES[keys[name]] = name; });
 
 var API = 'https://api-web.nhle.com/v1';
 var MIN = 60 * 1000;
 
-// A game on both the season schedule and the daily scoreboard. Tests change its fields
-// as it's played. Fields in schedule override what the season schedule shows, since it
-// lags the scoreboard.
-function nhlGame(opts) {
-  var start = new Date(opts.start);
-  var g = {
-    id: opts.id,
-    season: 20262027,
-    gameType: 2,
-    gameDate: start.toLocaleDateString('en-CA'),
-    startTimeUTC: start.toISOString(),
-    gameState: 'FUT',
-    gameScheduleState: 'OK',
-    awayTeam: { abbrev: opts.away, score: 0, sog: 0 },
-    homeTeam: { abbrev: opts.home, score: 0, sog: 0 },
-    goals: [],
-    schedule: {}
-  };
-  for (var k in opts) if (k !== 'start' && k !== 'away' && k !== 'home') g[k] = opts[k];
-  return g;
-}
-
-function copy(x) { return JSON.parse(JSON.stringify(x)); }
-
-function scheduleView(g) {
-  var s = copy(g);
-  delete s.schedule;
-  for (var k in g.schedule) s[k] = g.schedule[k];
-  return s;
-}
-
+// The NHL feed each web request asks for, from the in-memory feeds, or null.
 function feedFor(nhl, url) {
-  var m;
-  if (url === API + '/standings/now') return nhl.standings;
-  if ((m = url.match(/\/club-schedule-season\/(\w+)\/now$/))) {
-    var team = m[1];
-    return { games: nhl.games.filter(function(g) {
-      return g.awayTeam.abbrev === team || g.homeTeam.abbrev === team;
-    }).sort(function(a, b) { return Date.parse(a.startTimeUTC) - Date.parse(b.startTimeUTC); }).map(scheduleView) };
-  }
-  if ((m = url.match(/\/score\/([\d-]+)$/))) {
-    var date = m[1];
-    return { games: nhl.games.filter(function(g) { return g.gameDate === date; }).map(function(g) {
-      var s = copy(g);
-      delete s.schedule;
-      return s;
-    }) };
-  }
+  var view = memoryFeed.views(nhl), m;
+  if (url === API + '/standings/now') return view.standings();
+  if ((m = url.match(/\/club-schedule-season\/(\w+)\/now$/))) return view.schedule(m[1]);
+  if ((m = url.match(/\/score\/([\d-]+)$/))) return view.scoreboard(m[1]);
+  if ((m = url.match(/\/playoff-series\/carousel\/(\d+)\/$/))) return view.bracket(m[1]);
   return null;
 }
 
 // Starts the app's phone code fresh for test t, at now, with storage as the phone's
 // localStorage. Returns the phone:
-//   nhl: the feeds. games, from nhlGame; standings; down, URL parts that fail.
-//   face: everything the watch has been sent, by message key name.
-//   received: each message the watch got, by name.
+//   nhl: the feeds, as memory-feed.js keeps them, except that down lists URL parts
+//     that fail.
+//   face: what the watch's face holds, by message key name, from its C code.
+//   received: each message the watch got, by name, with effects, what the watch's C
+//     code made of it: { teamChanged, buzz, bannerSecs }.
 //   storage: the phone's localStorage.
+//   requests: each web request the app made, as 'METHOD url'.
+//   pins: with opts.localPins, the phone's own timeline: pins by id, as the new Pebble
+//     app keeps them. Without it, the phone has only Rebble's timeline, signed in
+//     when opts.timelineToken is given.
 //   ready(), settings(values), wait(minutes): run the app and let it finish.
 function startPhone(t, opts) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse(opts.now) });
@@ -93,21 +64,48 @@ function startPhone(t, opts) {
     setItem: function(key, value) { data[key] = String(value); },
     removeItem: function(key) { delete data[key]; }
   };
-  var nhl = { games: [], standings: { standings: [] }, down: [] };
+  var nhl = memoryFeed.emptyFeeds();
   var listeners = {};
   var pending = 0;
-  var phone = { nhl: nhl, face: {}, received: [], storage: storage };
+  var phone = { nhl: nhl, face: {}, received: [], storage: storage, requests: [], pins: {} };
   var countdown = 30;
+  // The watch: its saved face, and when its goal banner goes away.
+  var watchDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nhl-face-watch-'));
+  var watchState = path.join(watchDir, 'face');
+  var bannerUntil = 0;
+
+  // Runs msg, by message key number, through the watch's C code. Returns what it
+  // prints: the face now, by key name, and what the message told the watch to do.
+  function watchReceives(msg) {
+    var lines = Object.keys(msg).map(function(key) {
+      var value = msg[key];
+      return key + '\t' + (typeof value === 'string' ? 's\t' : 'i\t') + (typeof value === 'boolean' ? Number(value) : value);
+    });
+    var run = childProcess.spawnSync(FAKE_WATCH, [watchState, Date.now() < bannerUntil ? '1' : '0'],
+                                     { input: lines.join('\n') + '\n', encoding: 'utf8' });
+    if (run.error || run.status !== 0) {
+      throw new Error('The fake watch failed (run test/c/run.sh to build it): ' + (run.error || run.stderr));
+    }
+    return JSON.parse(run.stdout);
+  }
 
   function FakeXHR() {}
-  FakeXHR.prototype.open = function(method, url) { this.url = url; };
+  FakeXHR.prototype.open = function(method, url) { this.method = method; this.url = url; };
+  FakeXHR.prototype.setRequestHeader = function() {};
   FakeXHR.prototype.send = function() {
     var xhr = this;
+    phone.requests.push(xhr.method + ' ' + xhr.url);
     pending++;
     setImmediate(function() {
       pending--;
       var down = nhl.down.some(function(part) { return xhr.url.indexOf(part) >= 0; });
       if (down) { xhr.onerror(); return; }
+      if (xhr.url.indexOf('timeline-api.rebble.io') >= 0) {
+        xhr.status = 200;
+        xhr.responseText = '';
+        xhr.onload();
+        return;
+      }
       var body = feedFor(nhl, xhr.url);
       xhr.status = body ? 200 : 404;
       xhr.responseText = JSON.stringify(body);
@@ -122,15 +120,28 @@ function startPhone(t, opts) {
     sendAppMessage: function(msg, ok) {
       var named = {};
       for (var key in msg) named[NAMES[key] || key] = msg[key];
+      var result = watchReceives(msg);
+      named.effects = result.effects;
       phone.received.push(named);
-      for (var n in named) phone.face[n] = named[n];
+      phone.face = result.face;
+      if (result.effects.bannerSecs) bannerUntil = Date.now() + result.effects.bannerSecs * 1000;
       countdown = phone.face.RefreshMins > 0 ? phone.face.RefreshMins : 30;
       if (ok) ok();
     },
     getActiveWatchInfo: function() { return { platform: opts.platform || 'basalt' }; },
     openURL: function() {}
   };
+  if (opts.localPins) {
+    global.Pebble.insertTimelinePin = function(pin) {
+      phone.pins[pin.id] = typeof pin === 'string' ? JSON.parse(pin) : pin;
+    };
+    global.Pebble.deleteTimelinePin = function(id) { delete phone.pins[id]; };
+  }
+  if (opts.timelineToken) {
+    global.Pebble.getTimelineToken = function(ok) { ok(opts.timelineToken); };
+  }
   t.after(function() {
+    fs.rmSync(watchDir, { recursive: true, force: true });
     delete global.localStorage;
     delete global.XMLHttpRequest;
     delete global.Pebble;
@@ -174,10 +185,11 @@ function startPhone(t, opts) {
     }
   };
   // The messages the watch got that buzz it.
+  // The messages the watch buzzed for, by what its C code made of them.
   phone.buzzes = function() {
-    return phone.received.filter(function(m) { return m.GoalScored || m.GameBuzz; });
+    return phone.received.filter(function(m) { return m.effects.buzz !== 'none'; });
   };
   return phone;
 }
 
-module.exports = { startPhone: startPhone, nhlGame: nhlGame };
+module.exports = { startPhone: startPhone, nhlGame: memoryFeed.nhlGame };

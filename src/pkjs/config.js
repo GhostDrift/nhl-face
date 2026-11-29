@@ -76,6 +76,13 @@ module.exports = [
         defaultValue: true
       },
       {
+        type: 'toggle',
+        messageKey: 'ConfigPinNext',
+        label: 'Pin games to the timeline',
+        description: 'Each of your teams\' next game at puck drop, replaced by the final score when it ends.',
+        defaultValue: true
+      },
+      {
         type: 'select',
         messageKey: 'ConfigVibeOnGoal',
         label: 'Vibrate on goals',
