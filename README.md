@@ -1,36 +1,103 @@
-# nhl-face
+# Hockey-Face
 
-A Pebble watchapp/watchface written in C using the Pebble SDK.
+A Pebble watch face for NHL fans. Pick up to three teams and the face takes on the
+colors of whichever one plays next. It shows the next game, live scores with the
+period and clock, and final scores.
 
-## Building & running
+<p>
+  <img src="store-screenshots/basalt/1-next-game.png" alt="Next game" width="144">
+  <img src="store-screenshots/basalt/2-live-game.png" alt="Live game" width="144">
+  <img src="store-screenshots/basalt/3-goal-banner.png" alt="Goal banner" width="144">
+  <img src="store-screenshots/basalt/4-playoffs.png" alt="Playoffs" width="144">
+</p>
+
+## Features
+
+- All 32 teams, with away colors on away game days and classic color schemes for
+  teams with retro looks.
+- Up to three followed teams. The face shows whichever plays next; when games
+  overlap, it stays on the one that started first until it ends, shows its final
+  for two minutes, then moves to the other.
+- Live scores, with each team's shots on goal if you want them.
+- A goal banner with the scorer, assists and time when your team scores. Each goal
+  is shown, buzzed for and added to the score only once its scorer is known, one
+  banner at a time.
+- Record, points, and division and league rank; playoff series all the way to the
+  Cup. The last standings and bracket fetched are kept for when a fetch fails.
+- Optional vibrations for goals, periods, the final horn and a disconnected phone.
+- Timeline pins for each team's next game, replaced by the final score when it
+  ends. Pins go through the Core Devices Pebble app's own timeline, or the Rebble
+  timeline on the older app.
+
+Settings are in the Pebble app, under the face's settings. Terms used in the code
+and docs, such as *shown team* and *final hold*, are defined in
+[GLOSSARY.md](GLOSSARY.md).
+
+Works on the Pebble Time, Pebble Time Steel, Pebble 2 and Pebble Time 2 (`basalt`,
+`diorite` and `emery`).
+
+## Building and installing
+
+You'll need the [Pebble SDK](https://developer.repebble.com) and Node.js.
 
 ```sh
-pebble build                          # build for all targetPlatforms
-pebble install --emulator emery       # install on the emery emulator
-pebble install --phone <ip>           # install to a paired phone
+npm install                           # the settings page library
+pebble build                          # build build/nhl-face.pbw
+pebble install --emulator emery       # install on the emulator
+pebble install --phone <ip>           # install through the phone app's developer connection
 ```
 
-## Target platforms
+### Store build
 
-`targetPlatforms` in `package.json` controls which watches you build for. The
-modern Pebble hardware is **emery** (Pebble Time 2), **gabbro** (Pebble Round
-2), and **flint** (Pebble 2 Duo); the original Pebble platforms (aplite,
-basalt, chalk, diorite) are included by default for backwards compatibility.
+```sh
+tools/store_build.sh                  # build build/nhl-face-store.pbw
+tools/store_build.sh --phone <ip>     # and install it
+```
+
+`build/nhl-face-store.pbw` is the only build output kept in git.
+
+### Color preview
+
+```sh
+tools/preview.sh [basalt|emery]       # on the emulator
+tools/preview.sh --phone <ip>         # on the watch
+```
+
+A separate watch app for flipping through every team's color schemes with the
+goal banner up. Down and up step through the schemes; select flips between home
+and away.
+
+## Tests
+
+```sh
+npm test
+```
+
+Runs the watch's C code, compiled with `gcc`, and the phone code with Node's test
+runner. The phone tests run the app against an in-memory NHL feed and a fake watch
+that handles each message with the real C code, so they test what runs on the
+watch.
 
 ## Project layout
 
 ```
-src/c/           C source for the watchapp
-src/pkjs/        PebbleKit JS (phone-side) source, if any
-worker_src/c/    Background worker source, if any
-resources/       Images, fonts, and other bundled resources
-package.json     Project metadata (UUID, platforms, resources, message keys)
-wscript          Build rules — usually no need to edit
+src/c/            Watch code: nhl-face.c draws the face; face_data.c merges the
+                  phone's messages into what's shown
+src/pkjs/         Phone code (PebbleKit JS)
+  index.js        Wires it together: regular updates, the game watch, pins
+  shown-team.js   Which followed team and game the face shows
+  schedule.js     A team's games: live, recent final, next, and so on
+  game-watch.js   Polls the shown game, for goals, periods and the final
+  game-events.js  What to buzz for and show: goals, the goal banner, stages
+  face-message.js The message sent to the watch
+  nhl-feed.js     The NHL web API, and the remembered standings and bracket
+  timeline.js     Timeline pins, through the phone app or Rebble
+  config.js       The settings page
+test/             Tests; test/c/ has the C tests and the fake watch
+tools/            Store build, color preview, logo and icon generators
+resources/        Team logos and the menu icon
+store-screenshots/ Screenshots for the app store
 ```
 
-By default this project is configured as a watchapp. To make it a watchface,
-set `pebble.watchapp.watchface` to `true` in `package.json`.
-
-## Documentation
-
-Full SDK docs, tutorials, and API reference: <https://developer.repebble.com>
+The team logos and menu icon are generated by `tools/make_logos.py` and
+`tools/make_icon.py`; each file says how to run it.
