@@ -42,7 +42,7 @@ module.exports = [
         type: 'select',
         messageKey: 'ConfigTeam',
         label: 'Team 1',
-        defaultValue: 'BOS',
+        defaultValue: 'VGK',
         options: options
       },
       {

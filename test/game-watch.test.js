@@ -185,7 +185,7 @@ test('the other team\'s goal shows and buzzes at once, even with my goals held b
 });
 
 test('without the banner, a goal buzzes and shows at once', async function(t) {
-  var w = setup(t, { goalVibe: 'mine' }), g = liveGame();
+  var w = setup(t, { goalVibe: 'mine', goalAlert: 'off' }), g = liveGame();
   w.nhl.games.push(g);
   w.start('BOS', g);
   await wait(t, 20 * SEC);

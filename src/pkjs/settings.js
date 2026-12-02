@@ -6,7 +6,7 @@
 var teams = require('./teams');
 var keys = require('message_keys');
 
-// Team 1 when none has been picked yet.
+// Team 1 when none has been picked yet, as the settings page shows it.
 var DEFAULT_TEAM = 'VGK';
 // How long the watch shows the goal banner unless set otherwise.
 var BANNER_SECS = 30;
@@ -28,14 +28,15 @@ function followedTeams(localStorage) {
 //     abbreviation, or missing for the team's current colors.
 //   awayColors, showShots: on unless turned off.
 //   goalVibe: which goals to buzz for, 'off', 'mine' or 'both'.
-//   goalBanner: whether to show the goal banner; bannerSecs, for how long.
+//   goalBanner: whether to show the goal banner, on unless turned off; bannerSecs,
+//     for how long.
 //   vibeOnPeriod, vibeOnFinal, vibeOnDisconnect: off unless turned on.
 //   pinsOn: whether to pin games to the timeline, on unless turned off.
 function read(localStorage) {
   var classics = {};
   Object.keys(teams).forEach(function(abbr) {
     var id = teams[abbr].classics && localStorage.getItem('classic' + abbr);
-    if (id) classics[abbr] = id;
+    if (id && id !== 'current') classics[abbr] = id;
   });
   var vibe = localStorage.getItem('goalVibe');
   return {
@@ -44,7 +45,7 @@ function read(localStorage) {
     awayColors: localStorage.getItem('awayColors') !== '0',
     showShots: localStorage.getItem('showShots') !== '0',
     goalVibe: vibe === 'mine' || vibe === 'both' ? vibe : 'off',
-    goalBanner: localStorage.getItem('goalAlert') === 'banner',
+    goalBanner: localStorage.getItem('goalAlert') !== 'off',
     bannerSecs: parseInt(localStorage.getItem('bannerSecs'), 10) || BANNER_SECS,
     vibeOnPeriod: localStorage.getItem('vibeOnPeriod') === '1',
     vibeOnFinal: localStorage.getItem('vibeOnFinal') === '1',

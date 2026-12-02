@@ -11,13 +11,31 @@ test('before the settings page is ever saved', function() {
     awayColors: true,
     showShots: true,
     goalVibe: 'off',
-    goalBanner: false,
+    goalBanner: true,
     bannerSecs: 30,
     vibeOnPeriod: false,
     vibeOnFinal: false,
     vibeOnDisconnect: false,
     pinsOn: true
   });
+});
+
+// What saving the settings page with every answer left at its default stores.
+function pageDefaults() {
+  var values = {};
+  (function walk(items) {
+    items.forEach(function(item) {
+      if (item.items) walk(item.items);
+      else if (item.messageKey) values[keys[item.messageKey]] = item.defaultValue;
+    });
+  })(require('../src/pkjs/config'));
+  return values;
+}
+
+test('the settings page shows what the face does before it is ever saved', function() {
+  var saved = fakeLocalStorage();
+  settings.saveFromConfig(saved, pageDefaults());
+  assert.deepStrictEqual(settings.read(saved), settings.read(fakeLocalStorage()));
 });
 
 test('followed teams skip repeats, none and unknown teams', function() {
@@ -32,7 +50,7 @@ test('the old settings from before release are ignored', function() {
   var s = settings.read(ls);
   assert.strictEqual(s.classics.LAK, undefined);
   assert.strictEqual(s.goalVibe, 'off');
-  assert.strictEqual(s.goalBanner, false);
+  assert.strictEqual(s.goalBanner, true);
 });
 
 test('saved settings page answers read back', function() {
@@ -55,7 +73,7 @@ test('saved settings page answers read back', function() {
   var s = settings.read(ls);
   assert.deepStrictEqual(s.followedTeams, ['LAK', 'ANA']);
   assert.strictEqual(s.classics.LAK, '1998');
-  assert.strictEqual(s.classics.ANA, 'current');
+  assert.strictEqual(s.classics.ANA, undefined, 'current colors');
   assert.strictEqual(s.awayColors, false);
   assert.strictEqual(s.showShots, false);
   assert.strictEqual(s.goalVibe, 'both');
